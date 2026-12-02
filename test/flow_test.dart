@@ -303,7 +303,7 @@ void main() {
     await open(tester, h.view());
     await advance(tester, const Duration(seconds: 15));
 
-    expect(h.server.reportedClient, startsWith('flutter/0.4.1'));
+    expect(h.server.reportedClient, startsWith('flutter/0.4.2'));
   });
 
   testWidgets('one probe photo for sessions without a liveness challenge', (tester) async {
@@ -460,6 +460,17 @@ void main() {
     expect(h.server.reports, [
       {'code': 'camera_denied', 'phase': 'starting', 'retryable': true, 'client': clientLabel()},
     ]);
+  });
+
+  testWidgets('an unexpected camera error is reported with what it was', (tester) async {
+    final h = Harness(cameraError: StateError('Bad state: /private/var/x'));
+    await open(tester, h.view());
+    await advance(tester, const Duration(milliseconds: 500));
+
+    expect(h.errors.single.code, FaceVerificationErrorCode.serviceUnavailable);
+    expect(h.server.reports.single, {
+      'code': 'service_unavailable', 'phase': 'starting', 'retryable': true, 'cause': 'state_error', 'client': clientLabel(),
+    });
   });
 
   testWidgets('no face: asks to position the face, times out, submits nothing', (tester) async {

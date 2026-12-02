@@ -1,3 +1,9 @@
+## 0.4.2
+
+* Error reports say what failed underneath (`cause`, e.g. `camera:videoRecordingFailed` or `platform:<code>`: a kind and the plugin's or OS's own code, never the message) and on which device (`device`, e.g. `iPhone12,1; iOS 17.4`: the model identifier and OS version).
+* The liveness video can no longer stop a verification: if starting the recording fails in any way, the SDK carries on without the clip (it never affects the result).
+* Anything unexpected the camera plugin throws while opening the camera is now reported as `cameraUnavailable` ("The camera couldn't be started") instead of `serviceUnavailable`.
+
 ## 0.4.1
 
 * Error reports: when the person sees an error (camera refused, a step timed out, the service couldn't be reached, ...) or closes the verification part-way, the SDK tells veraPass the error code and where it happened (phase, step and pose; short labels only, never messages or images). The session's request log then shows why a session expired with nothing submitted. Sent in the background: it never delays the flow, and a report that fails is dropped. No API changes.

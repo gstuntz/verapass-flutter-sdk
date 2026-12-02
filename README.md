@@ -205,8 +205,10 @@ interrupt the flow.
   stored on the device.
 - **Error reports.** When the person sees an error, or closes the verification part-way, the SDK
   tells veraPass the error code and where it happened, e.g. `{"code": "step_timeout", "phase":
-  "capturing", "step": 1, "pose": "turn_left"}`, with the session's client token. Short labels only:
-  no messages, images or device details beyond the SDK version and platform. It shows in the
+  "capturing", "step": 1, "pose": "turn_left"}`, with the session's client token. It may add what
+  failed underneath (`"cause": "camera:videoRecordingFailed"`) and the device model and OS version
+  (`"device": "iPhone12,1; iOS 17.4"`). Short labels only: no messages, images, names or device
+  identifiers. It shows in the
   session's request log, so a session that expired with nothing submitted says why. It never
   affects the session, is sent in the background, and is dropped if it fails.
 - **Lifecycle.** Going to the background releases the camera and pauses. Photos already taken are

@@ -11,6 +11,7 @@ import '../guidance/pose.dart';
 import '../l10n/messages.dart';
 import '../options.dart';
 import '../result.dart';
+import 'cause_label.dart';
 import 'deadline.dart';
 import 'ports.dart';
 
@@ -391,7 +392,7 @@ class VerificationController extends ChangeNotifier {
 
   void _showError(FaceVerificationException e) {
     if (e.code == FaceVerificationErrorCode.cancelled) return;
-    _report(e.code, retryable: e.retryable);
+    _report(e.code, retryable: e.retryable, cause: causeLabel(e.cause));
     _stopCountdown();
     error = e;
     phase = FlowPhase.error;
@@ -401,7 +402,7 @@ class VerificationController extends ChangeNotifier {
 
   /// Tells veraPass where the person got stuck (see ClientApi.reportEvent). Only once the
   /// session is known: before that there is no session to report on.
-  void _report(FaceVerificationErrorCode code, {bool? retryable}) {
+  void _report(FaceVerificationErrorCode code, {bool? retryable, String? cause}) {
     final api = _api;
     if (api == null || phase == FlowPhase.intro) return;
     final capturing = phase == FlowPhase.capturing && step < _poses.length;
@@ -411,6 +412,7 @@ class VerificationController extends ChangeNotifier {
       step: capturing ? step : null,
       pose: capturing ? snakeCase(_poses[step].name) : null,
       retryable: retryable,
+      cause: cause,
     );
   }
 

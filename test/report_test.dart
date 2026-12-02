@@ -1,7 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:camera/camera.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:verapass/src/flow/cause_label.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:verapass/src/api/client_api.dart';
@@ -62,5 +66,25 @@ void main() {
     await pumpEventQueue();
 
     expect(delivered, 1);
+  });
+
+  test('causes are labels: kind and the plugin or OS code, never the message', () {
+    expect(causeLabel(null), isNull);
+    expect(causeLabel(CameraException('videoRecordingFailed', '/var/mobile/x.mov')), 'camera:videoRecordingFailed');
+    expect(causeLabel(PlatformException(code: 'busy', message: 'secret path')), 'platform:busy');
+    expect(causeLabel(StateError('Bad state: /private/x')), 'state_error');
+    expect(causeLabel(const FileSystemException('x', '/p', OSError('No space', 28))), 'file:28');
+    expect(causeLabel(PlatformException(code: 'a b/c')), 'platform:a_b_c');
+    expect(causeLabel(Exception('anything')), 'other');
+  });
+
+  test('a report can carry the cause', () async {
+    final sent = Completer<http.Request>();
+    final api = ClientApi(Uri.parse('https://api.example'), _token, client: MockClient((request) async {
+      sent.complete(request);
+      return http.Response('', 204);
+    }));
+    api.reportEvent('service_unavailable', phase: 'starting', cause: 'camera:videoRecordingFailed');
+    expect(jsonDecode((await sent.future).body), containsPair('cause', 'camera:videoRecordingFailed'));
   });
 }

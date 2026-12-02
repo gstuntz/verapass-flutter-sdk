@@ -50,6 +50,10 @@ class CameraFrameSource implements FrameSource {
       cameras = await availableCameras();
     } on CameraException catch (e) {
       throw _map(e);
+    } on FaceVerificationException {
+      rethrow;
+    } catch (e) {
+      throw _unexpected(e);
     }
     final wanted = options.lens == FaceCameraLens.front ? CameraLensDirection.front : CameraLensDirection.back;
     final description = cameras.where((c) => c.lensDirection == wanted).firstOrNull;
@@ -75,8 +79,15 @@ class CameraFrameSource implements FrameSource {
       await controller.startImageStream(_onImage);
     } on CameraException catch (e) {
       throw _map(e);
+    } catch (e) {
+      throw _unexpected(e);
     }
   }
+
+  /// Anything else the camera plugin throws: the camera couldn't be started (the report
+  /// carries what it was).
+  static FaceVerificationException _unexpected(Object e) =>
+      FaceVerificationException(FaceVerificationErrorCode.cameraUnavailable, 'Camera failed: $e', e);
 
   void _onImage(CameraImage image) {
     if (_closed || _frames.isClosed) return;
@@ -103,9 +114,14 @@ class CameraFrameSource implements FrameSource {
       if (controller.value.isStreamingImages) await controller.stopImageStream();
       await controller.startVideoRecording(onAvailable: _onImage);
       return true;
-    } on CameraException catch (e) {
-      debugPrint('[verapass] Liveness clip unavailable: ${e.code}');
-      if (!controller.value.isStreamingImages && !_closed) await controller.startImageStream(_onImage);
+    } catch (e) {
+      // The clip is optional: whatever goes wrong, carry on without it.
+      debugPrint('[verapass] Liveness clip unavailable: ${e is CameraException ? e.code : e.runtimeType}');
+      try {
+        if (!controller.value.isStreamingImages && !_closed) await controller.startImageStream(_onImage);
+      } on CameraException catch (e) {
+        throw _map(e);
+      }
       return false;
     }
   }

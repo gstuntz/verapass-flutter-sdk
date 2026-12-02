@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 import '../errors.dart';
+import '../platform/device_label.dart';
 import '../result.dart';
 
 /// A session as the client endpoints return it: no scores, nothing internal.
@@ -81,7 +82,7 @@ bool isClientToken(String token) => clientTokenPrefixes.any(token.startsWith);
 
 /// Keep in step with pubspec.yaml. Sent with each verify so the server can record which SDK
 /// (and platform) completed the session.
-const sdkVersion = '0.4.1';
+const sdkVersion = '0.4.2';
 
 String clientLabel() {
   final os = Platform.isIOS ? 'ios' : Platform.isAndroid ? 'android' : null;
@@ -125,7 +126,7 @@ class ClientApi {
   /// Tells veraPass what the person ran into ([code], e.g. `step_timeout`), so a session that
   /// ends with nothing submitted shows why in its request log. Short labels only, never
   /// messages. Runs in the background, never throws and never delays the flow.
-  void reportEvent(String code, {String? phase, int? step, String? pose, bool? retryable}) {
+  void reportEvent(String code, {String? phase, int? step, String? pose, bool? retryable, String? cause}) {
     if (_closed) return;
     final request = http.Request('POST', _base.replace(path: '${_base.path}/events'))
       ..headers['X-Client-Token'] = _token
@@ -136,7 +137,9 @@ class ClientApi {
         'step': ?step,
         'pose': ?pose,
         'retryable': ?retryable,
+        'cause': ?cause,
         'client': clientLabel(),
+        'device': ?deviceLabel(),
       });
     late final Future<void> sent;
     sent = _client
