@@ -127,6 +127,7 @@ Use `clientToken: 'vpct_…'` for a single session (no retry after a result), or
 | `theme` | follows app | `FaceVerificationTheme(brightness:, accentColor:, backgroundColor:, textColor:)`. |
 | `camera` | front, 720p | `FaceCameraOptions(lens: front \| back, resolution: medium \| high \| veryHigh)`. |
 | `stepTimeout` | 30 s | Time per step before the user is offered a retry. |
+| `debugReports` | `false` | Test builds only: error reports also carry the full error message and stack trace, and a capture snapshot (frame sizes, orientation, photo brightness) is sent before submitting. Messages can include file paths on the device, so leave it off in production releases. |
 
 ## Liveness video (optional)
 
@@ -211,6 +212,9 @@ interrupt the flow.
   identifiers. It shows in the
   session's request log, so a session that expired with nothing submitted says why. It never
   affects the session, is sent in the background, and is dropped if it fails.
+- **Without on-device face detection.** If the face detection model can't load on a device, the
+  SDK uses timed capture (each instruction, a 3-2-1 countdown, then the photo) and reports
+  `detector_unavailable` with what failed. The server still checks every photo.
 - **Lifecycle.** Going to the background releases the camera and pauses. Photos already taken are
   kept, and the interrupted step restarts when the user returns.
 - **Speech.** Speech never blocks the flow, even on devices with a missing or unresponsive speech

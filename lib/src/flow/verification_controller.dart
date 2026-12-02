@@ -59,6 +59,10 @@ class VerificationController extends ChangeNotifier {
   Future<FaceDetector?>? _detectorFuture;
   FaceDetector? _detector;
 
+  /// Why face detection couldn't load, until it has been reported (once per flow).
+  Object? _detectorError;
+  StackTrace? _detectorStack;
+
   // --- View state ------------------------------------------------------------------------------
   late FlowPhase phase;
   int step = 0;
@@ -93,6 +97,9 @@ class VerificationController extends ChangeNotifier {
   ClientSession? _session;
   List<StepPose> _poses = const [];
   final List<Uint8List> _photos = [];
+
+  /// What each photo was made from, for the debug snapshot (debugReports only).
+  final List<Map<String, Object?>> _photoInfo = [];
   FrameSource? _source;
   StreamSubscription<CameraFrame>? _frameSub;
   CameraFrame? _latestFrame;
@@ -180,14 +187,12 @@ class VerificationController extends ChangeNotifier {
   Future<void> _attempt({bool resume = false}) async {
     _run?.cancel();
     final run = _run = _Run();
-    _detectorFuture ??= dependencies.detector().catchError((Object e) {
-      debugPrint('[verapass] Face detection unavailable, using timed capture: $e');
-      return null;
-    });
+    _detectorFuture ??= _loadDetector();
     error = null;
     result = null;
     if (!resume) {
       _photos.clear();
+      _photoInfo.clear();
       completedSteps.clear();
       step = 0;
     }
@@ -201,28 +206,50 @@ class VerificationController extends ChangeNotifier {
         run.check();
       }
       // For review only (projects that keep media); never affects the result.
-      final recording = _session!.checksLiveness && _session!.recordVideo && (await _source?.startClip() ?? false);
+      final wantsClip = _session!.checksLiveness && _session!.recordVideo;
+      final recording = wantsClip && (await _source?.startClip() ?? false);
       await _capture(run);
       final clip = recording ? await _source?.stopClip() : null;
+      final preview = (aspect: _source?.previewAspectRatio, mirrored: _source?.previewMirrored);
       await _closeCamera();
       run.check();
       _stopCountdown(); // the server decides from here
       _setBusy(FlowPhase.submitting, messages.submitting);
       unawaited(_speaker.say(messages.submitting, instruction: true));
+      if (options.debugReports) {
+        final video = !wantsClip ? 'not_requested' : !recording ? 'could_not_start' : clip == null ? 'failed_or_too_large' : '${clip.length} bytes';
+        _reportSnapshot(video: video, previewAspect: preview.aspect, previewMirrored: preview.mirrored);
+      }
       final finished = await _api!.verify(List.of(_photos), liveness: _session!.checksLiveness, video: clip);
       run.check();
       _showResult(finished.toResult());
     } on _Cancelled {
       // paused or closed; whoever cancelled owns the state
-    } on FaceVerificationException catch (e) {
-      if (!run.cancelled) _showError(e);
-    } catch (e) {
-      if (!run.cancelled) _showError(FaceVerificationException(FaceVerificationErrorCode.serviceUnavailable, '$e', e));
+    } on FaceVerificationException catch (e, stack) {
+      if (!run.cancelled) _showError(e, stack);
+    } catch (e, stack) {
+      if (!run.cancelled) _showError(FaceVerificationException(FaceVerificationErrorCode.serviceUnavailable, '$e', e), stack);
     } finally {
       if (identical(_run, run)) {
         _run = null;
         if (phase != FlowPhase.capturing) await _closeCamera();
       }
+    }
+  }
+
+  /// Face detection, or null for timed capture when it can't load on this device.
+  ///
+  /// A plain try/catch, not Future.catchError: the factory's future is typed by its
+  /// implementation (e.g. `Future<TfliteFaceDetector>`), and returning null from catchError
+  /// on such a future throws an ArgumentError instead of falling back.
+  Future<FaceDetector?> _loadDetector() async {
+    try {
+      return await dependencies.detector();
+    } catch (e, stack) {
+      debugPrint('[verapass] Face detection unavailable, using timed capture: $e');
+      _detectorError = e;
+      _detectorStack = stack;
+      return null;
     }
   }
 
@@ -276,6 +303,17 @@ class VerificationController extends ChangeNotifier {
   Future<void> _capture(_Run run) async {
     final detector = _detector = await _detectorFuture;
     run.check();
+    final detectorError = _detectorError;
+    if (detector == null && detectorError != null) {
+      // Not an error for the person (timed capture follows), but tells veraPass why.
+      _detectorError = null;
+      _api?.reportEvent(
+        'detector_unavailable',
+        phase: snakeCase(phase.name),
+        cause: causeLabel(detectorError),
+        debug: options.debugReports ? debugDetails(detectorError, _detectorStack) : null,
+      );
+    }
     phase = FlowPhase.capturing;
     _notify();
     for (; step < _poses.length; step++) {
@@ -301,6 +339,7 @@ class VerificationController extends ChangeNotifier {
         frame = await _countdown(run, pose);
       }
       _photos.add(await dependencies.encodeJpeg(frame));
+      if (options.debugReports) _photoInfo.add(_describePhoto(frame, _photos.last, guided: detector != null));
       run.check();
       completedSteps.add(step);
       _setGuidance(messages.captured, good: true, arrow: null);
@@ -390,9 +429,9 @@ class VerificationController extends ChangeNotifier {
     unawaited(_speaker.say(outcome.passed ? messages.successTitle : messages.failureTitle, instruction: true));
   }
 
-  void _showError(FaceVerificationException e) {
+  void _showError(FaceVerificationException e, [StackTrace? stack]) {
     if (e.code == FaceVerificationErrorCode.cancelled) return;
-    _report(e.code, retryable: e.retryable, cause: causeLabel(e.cause));
+    _report(e.code, retryable: e.retryable, cause: causeLabel(e.cause), debug: options.debugReports ? debugDetails(e, stack) : null);
     _stopCountdown();
     error = e;
     phase = FlowPhase.error;
@@ -402,7 +441,7 @@ class VerificationController extends ChangeNotifier {
 
   /// Tells veraPass where the person got stuck (see ClientApi.reportEvent). Only once the
   /// session is known: before that there is no session to report on.
-  void _report(FaceVerificationErrorCode code, {bool? retryable, String? cause}) {
+  void _report(FaceVerificationErrorCode code, {bool? retryable, String? cause, Map<String, Object?>? debug}) {
     final api = _api;
     if (api == null || phase == FlowPhase.intro) return;
     final capturing = phase == FlowPhase.capturing && step < _poses.length;
@@ -413,6 +452,40 @@ class VerificationController extends ChangeNotifier {
       pose: capturing ? snakeCase(_poses[step].name) : null,
       retryable: retryable,
       cause: cause,
+      debug: debug,
+    );
+  }
+
+  Map<String, Object?> _describePhoto(CameraFrame frame, Uint8List jpeg, {required bool guided}) => {
+    'pose': snakeCase(_poses[step].name),
+    'mode': guided ? 'guided' : 'timed',
+    'width': frame.width,
+    'height': frame.height,
+    'format': frame.format.name,
+    'rotation': frame.rotationDegrees,
+    'mirrored': frame.mirrored,
+    'planes': [for (final p in frame.planes) '${p.bytes.length}/${p.bytesPerRow}/${p.bytesPerPixel}'],
+    'brightness': frame.meanBrightness(),
+    'jpeg_bytes': jpeg.length,
+  };
+
+  /// debugReports: what was captured, sent just before submitting, so a "no face" or a
+  /// failed liveness check can be told apart from a bad photo (sideways, black, tiny).
+  void _reportSnapshot({required String video, double? previewAspect, bool? previewMirrored}) {
+    _api?.reportEvent(
+      'debug_snapshot',
+      phase: snakeCase(phase.name),
+      debug: {
+        'snapshot': {
+          'photos': _photoInfo,
+          'preview_aspect': previewAspect?.toStringAsFixed(3),
+          'preview_mirrored': previewMirrored,
+          'video': video,
+          'detector': _detector != null ? 'loaded' : 'unavailable',
+          'resolution': options.camera.resolution.name,
+          'lens': options.camera.lens.name,
+        },
+      },
     );
   }
 

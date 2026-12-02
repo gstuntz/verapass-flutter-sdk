@@ -102,4 +102,21 @@ void main() {
     expect(image.getPixel(0, 0).r, greaterThan(240));
     expect(image.getPixel(0, 1).r, lessThan(15));
   });
+
+  test('meanBrightness: black is 0, white is 255, BGRA with row padding', () {
+    CameraFrame bgra(int value) {
+      // 4x2 pixels, 8 bytes of padding per row (as iOS pads rows).
+      final bytes = Uint8List(2 * 24);
+      for (var y = 0; y < 2; y++) {
+        for (var x = 0; x < 4; x++) {
+          bytes.setAll(y * 24 + x * 4, [value, value, value, 255]);
+        }
+      }
+      return CameraFrame(width: 4, height: 2, format: FrameFormat.bgra8888, planes: [FramePlane(bytes, bytesPerRow: 24, bytesPerPixel: 4)]);
+    }
+
+    expect(bgra(0).meanBrightness(), 0);
+    expect(bgra(255).meanBrightness(), 255);
+    expect(bgra(128).meanBrightness(), 128);
+  });
 }

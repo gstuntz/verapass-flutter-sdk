@@ -35,3 +35,17 @@ String? causeLabel(Object? cause) {
   if (detail == null || detail.isEmpty) return kind;
   return '$kind:${detail.length > 60 ? detail.substring(0, 60) : detail}';
 }
+
+/// Full error details for debug reports (FaceVerificationOptions.debugReports): the error's
+/// message, what it wrapped, and the stack trace as lines. Each string is cut to 300
+/// characters and the stack to 40 lines, the most the request log keeps.
+Map<String, Object?> debugDetails(Object error, StackTrace? stack) {
+  final cause = error is FaceVerificationException ? error.cause : null;
+  return {
+    'error': _cut('${error.runtimeType}: $error'),
+    if (cause != null) 'cause': _cut('${cause.runtimeType}: $cause'),
+    if (stack != null) 'stack': stack.toString().split('\n').where((l) => l.trim().isNotEmpty).take(40).map(_cut).toList(),
+  };
+}
+
+String _cut(String text) => text.length > 300 ? text.substring(0, 300) : text;

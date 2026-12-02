@@ -40,6 +40,7 @@ class FaceVerificationOptions {
     this.theme = const FaceVerificationTheme(),
     this.camera = const FaceCameraOptions(),
     this.stepTimeout = const Duration(seconds: 30),
+    this.debugReports = false,
   });
 
   /// Speak instructions with the device's built-in text-to-speech. No network voice service.
@@ -75,6 +76,13 @@ class FaceVerificationOptions {
 
   /// Time allowed for each step before the user is offered a retry.
   final Duration stepTimeout;
+
+  /// For test builds only: error reports to veraPass also carry the full error message and
+  /// stack trace, and a capture snapshot (frame sizes, orientation, brightness of each
+  /// photo, guided or timed capture) is sent before submitting. Shown to platform admins
+  /// in the session's request log. Messages can include file paths on the device, so leave
+  /// this off in production releases.
+  final bool debugReports;
 
   FaceVerificationMessages get resolvedMessages => messages ?? FaceVerificationMessages.forLanguage(language);
 }

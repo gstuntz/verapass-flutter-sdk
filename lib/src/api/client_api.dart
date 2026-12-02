@@ -82,7 +82,7 @@ bool isClientToken(String token) => clientTokenPrefixes.any(token.startsWith);
 
 /// Keep in step with pubspec.yaml. Sent with each verify so the server can record which SDK
 /// (and platform) completed the session.
-const sdkVersion = '0.4.2';
+const sdkVersion = '0.4.3';
 
 String clientLabel() {
   final os = Platform.isIOS ? 'ios' : Platform.isAndroid ? 'android' : null;
@@ -125,8 +125,10 @@ class ClientApi {
 
   /// Tells veraPass what the person ran into ([code], e.g. `step_timeout`), so a session that
   /// ends with nothing submitted shows why in its request log. Short labels only, never
-  /// messages. Runs in the background, never throws and never delays the flow.
-  void reportEvent(String code, {String? phase, int? step, String? pose, bool? retryable, String? cause}) {
+  /// messages, except [debug]: full error details, sent only when the app turns on
+  /// `FaceVerificationOptions.debugReports`. Runs in the background, never throws and never
+  /// delays the flow.
+  void reportEvent(String code, {String? phase, int? step, String? pose, bool? retryable, String? cause, Map<String, Object?>? debug}) {
     if (_closed) return;
     final request = http.Request('POST', _base.replace(path: '${_base.path}/events'))
       ..headers['X-Client-Token'] = _token
@@ -140,6 +142,7 @@ class ClientApi {
         'cause': ?cause,
         'client': clientLabel(),
         'device': ?deviceLabel(),
+        'debug': ?debug,
       });
     late final Future<void> sent;
     sent = _client

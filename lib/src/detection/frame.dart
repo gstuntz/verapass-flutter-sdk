@@ -39,6 +39,21 @@ class CameraFrame {
   int get uprightWidth => _quarterTurn ? height : width;
   int get uprightHeight => _quarterTurn ? width : height;
 
+  /// Average brightness, 0 (black) to 255, from a 16x16 grid of pixels. For diagnostics:
+  /// a black or washed-out photo explains "no face" from the server.
+  int meanBrightness() {
+    if (width <= 0 || height <= 0) return 0;
+    var total = 0;
+    const grid = 16;
+    for (var gy = 0; gy < grid; gy++) {
+      for (var gx = 0; gx < grid; gx++) {
+        final (r, g, b) = _rgbAt((gx * 2 + 1) * width ~/ (grid * 2), (gy * 2 + 1) * height ~/ (grid * 2));
+        total += (r * 299 + g * 587 + b * 114) ~/ 1000;
+      }
+    }
+    return total ~/ (grid * grid);
+  }
+
   /// The raw pixel (x, y) that appears at upright, unmirrored position (u, v).
   (int, int) _sourceOf(int u, int v) {
     final uw = uprightWidth;

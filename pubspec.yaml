@@ -1,6 +1,6 @@
 name: verapass
 description: Face verification for Flutter apps (iOS and Android) - camera, on-device guidance, the liveness check, and results, using veraPass session client tokens.
-version: 0.4.2
+version: 0.4.3
 homepage: https://verapass.app/
 repository: https://github.com/gstuntz/verapass-flutter-sdk
 issue_tracker: https://github.com/gstuntz/verapass-flutter-sdk/issues
@@ -12,7 +12,9 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  camera: ^0.12.1
+  # Below 0.12.2 until flutter/flutter#196204 is fixed: camera_avfoundation 0.11.0+2+ rotates
+  # the iPhone 17 front camera 90 degrees (frames and preview), so no face is ever found.
+  camera: '>=0.12.1 <0.12.2'
   flutter_tts: ^4.2.5
   http: ^1.6.0
   image: ^4.5.0

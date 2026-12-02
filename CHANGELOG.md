@@ -1,3 +1,9 @@
+## 0.4.3
+
+* Fix: when the on-device face detection model couldn't load, the fallback to timed capture threw an `ArgumentError` instead, so the verification failed at start (`serviceUnavailable`, cause `argument_error`) on every attempt. It now falls back as intended and reports `detector_unavailable` with what failed.
+* Fix (iPhone 17 family): the front camera's frames and preview were rotated 90 degrees, so no face was ever found. Caused by `camera_avfoundation` 0.11.0+2 and later (flutter/flutter#196204); `camera` is held below 0.12.2, which uses `camera_avfoundation` 0.10.x, until it's fixed.
+* New `FaceVerificationOptions.debugReports` (default `false`), for test builds: error reports also carry the full error message, what it wrapped and the stack trace, and a capture snapshot (frame sizes, orientation, brightness of each photo, guided or timed capture) is sent before submitting.
+
 ## 0.4.2
 
 * Error reports say what failed underneath (`cause`, e.g. `camera:videoRecordingFailed` or `platform:<code>`: a kind and the plugin's or OS's own code, never the message) and on which device (`device`, e.g. `iPhone12,1; iOS 17.4`: the model identifier and OS version).

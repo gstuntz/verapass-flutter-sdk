@@ -207,7 +207,7 @@ class FakeServer {
 }
 
 class Harness {
-  Harness({this.scene = Scene.follow, Object? cameraError, bool hangingSpeech = false, Duration cameraOpenDelay = Duration.zero, FakeServer? server})
+  Harness({this.scene = Scene.follow, Object? cameraError, bool hangingSpeech = false, Duration cameraOpenDelay = Duration.zero, FakeServer? server, Future<FaceDetector?> Function()? detector})
     : server = server ?? FakeServer() {
     user = FakeUser(scene);
     faceVerificationDependencies = FlowDependencies(
@@ -216,7 +216,7 @@ class Harness {
         cameras.add(camera);
         return camera;
       },
-      detector: () async => user,
+      detector: detector ?? () async => user,
       speaker: (enabled, _) => speaker = hangingSpeech ? HangingSpeaker() : FakeSpeaker(enabled),
       encodeJpeg: (frame) async => Uint8List.fromList([1, 2, 3]),
       api: (url, token) => ClientApi(url, token, client: this.server.client()),
@@ -303,7 +303,7 @@ void main() {
     await open(tester, h.view());
     await advance(tester, const Duration(seconds: 15));
 
-    expect(h.server.reportedClient, startsWith('flutter/0.4.2'));
+    expect(h.server.reportedClient, startsWith('flutter/0.4.3'));
   });
 
   testWidgets('one probe photo for sessions without a liveness challenge', (tester) async {
@@ -470,6 +470,71 @@ void main() {
     expect(h.errors.single.code, FaceVerificationErrorCode.serviceUnavailable);
     expect(h.server.reports.single, {
       'code': 'service_unavailable', 'phase': 'starting', 'retryable': true, 'cause': 'state_error', 'client': clientLabel(),
+    });
+  });
+
+  testWidgets('face detection that cannot load falls back to timed capture and is reported', (tester) async {
+    // Typed like the real factory (Future<TfliteFaceDetector>), which once made the
+    // fallback itself throw an ArgumentError at start.
+    Future<FakeUser> failingLoad() async => throw StateError('model failed to load');
+    final h = Harness(detector: failingLoad);
+    await open(tester, h.view());
+    await advance(tester, const Duration(seconds: 20));
+
+    expect(h.errors, isEmpty);
+    expect(find.text('Verification complete'), findsOneWidget);
+    expect(h.server.posts.single.$2, ['frames', 'frames', 'frames']);
+    expect(h.server.reports, [
+      {'code': 'detector_unavailable', 'phase': 'starting', 'cause': 'state_error', 'client': clientLabel()},
+    ]);
+  });
+
+  group('debugReports', () {
+    const debugOn = FaceVerificationOptions(debugReports: true);
+
+    testWidgets('errors carry the message, what it wrapped, and the stack', (tester) async {
+      final h = Harness(cameraError: StateError('camera exploded'));
+      await open(tester, h.view(options: debugOn));
+      await advance(tester, const Duration(milliseconds: 500));
+
+      final report = h.server.reports.single;
+      expect(report['code'], 'service_unavailable');
+      final debug = report['debug']! as Map<String, Object?>;
+      expect(debug['cause'], contains('camera exploded'));
+      expect(debug['stack'], isA<List<Object?>>().having((l) => l, 'lines', isNotEmpty));
+      expect((debug['stack']! as List).every((l) => (l as String).length <= 300), isTrue);
+    });
+
+    testWidgets('a detector that cannot load: details, then a capture snapshot before submitting', (tester) async {
+      Future<FakeUser> failingLoad() async => throw StateError('model failed to load');
+      final h = Harness(detector: failingLoad);
+      await open(tester, h.view(options: debugOn));
+      await advance(tester, const Duration(seconds: 20));
+
+      expect(find.text('Verification complete'), findsOneWidget);
+      expect(h.server.reports.map((r) => r['code']), ['detector_unavailable', 'debug_snapshot']);
+      expect((h.server.reports.first['debug']! as Map)['error'], contains('model failed to load'));
+      final snapshot = (h.server.reports.last['debug']! as Map)['snapshot']! as Map;
+      expect(snapshot['detector'], 'unavailable');
+      expect(snapshot['video'], 'not_requested');
+      expect(snapshot['preview_aspect'], '0.563');
+      expect(snapshot['preview_mirrored'], isTrue);
+      final photos = snapshot['photos']! as List;
+      expect(photos, hasLength(3));
+      expect(photos.first, {
+        'pose': 'frontal', 'mode': 'timed', 'width': 2, 'height': 2, 'format': 'rgb888', 'rotation': 0,
+        'mirrored': false, 'planes': ['12/6/3'], 'brightness': 0, 'jpeg_bytes': 3,
+      });
+    });
+
+    testWidgets('off by default: reports stay labels only', (tester) async {
+      Future<FakeUser> failingLoad() async => throw StateError('model failed to load');
+      final h = Harness(detector: failingLoad);
+      await open(tester, h.view());
+      await advance(tester, const Duration(seconds: 20));
+
+      expect(h.server.reports.map((r) => r['code']), ['detector_unavailable']);
+      expect(h.server.reports.single.containsKey('debug'), isFalse);
     });
   });
 
