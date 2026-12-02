@@ -159,6 +159,8 @@ class VerificationController extends ChangeNotifier {
     unawaited(_closeCamera());
     closedResult = result;
     closedError = result != null ? null : (error ?? const FaceVerificationException(FaceVerificationErrorCode.cancelled, 'The user closed the verification'));
+    // Left mid-way without seeing an error (errors were reported when shown).
+    if (result == null && error == null) _report(FaceVerificationErrorCode.cancelled, retryable: false);
     phase = FlowPhase.closed;
     _notify();
   }
@@ -389,11 +391,27 @@ class VerificationController extends ChangeNotifier {
 
   void _showError(FaceVerificationException e) {
     if (e.code == FaceVerificationErrorCode.cancelled) return;
+    _report(e.code, retryable: e.retryable);
     _stopCountdown();
     error = e;
     phase = FlowPhase.error;
     _notify();
     unawaited(_speaker.say(messages.errors[e.code] ?? messages.errorTitle, instruction: true));
+  }
+
+  /// Tells veraPass where the person got stuck (see ClientApi.reportEvent). Only once the
+  /// session is known: before that there is no session to report on.
+  void _report(FaceVerificationErrorCode code, {bool? retryable}) {
+    final api = _api;
+    if (api == null || phase == FlowPhase.intro) return;
+    final capturing = phase == FlowPhase.capturing && step < _poses.length;
+    api.reportEvent(
+      snakeCase(code.name),
+      phase: snakeCase(phase.name),
+      step: capturing ? step : null,
+      pose: capturing ? snakeCase(_poses[step].name) : null,
+      retryable: retryable,
+    );
   }
 
   // --- Time limit ------------------------------------------------------------------------------

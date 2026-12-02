@@ -199,10 +199,16 @@ interrupt the flow.
   "Got it" pause.
 - **On-device guidance.** MediaPipe's BlazeFace model, the same one the web SDK uses, runs on the
   open-source TensorFlow Lite runtime. Images never leave the device for detection, and nothing is
-  sent to Google: no ML Kit, no telemetry. The server re-checks every photo.
+  sent to Google: no ML Kit, no third-party telemetry. The server re-checks every photo.
 - **Photos.** The submitted photos are the exact camera frames that passed guidance, made upright
   and un-mirrored (the server's convention), encoded as JPEG in a background isolate. Nothing is
   stored on the device.
+- **Error reports.** When the person sees an error, or closes the verification part-way, the SDK
+  tells veraPass the error code and where it happened, e.g. `{"code": "step_timeout", "phase":
+  "capturing", "step": 1, "pose": "turn_left"}`, with the session's client token. Short labels only:
+  no messages, images or device details beyond the SDK version and platform. It shows in the
+  session's request log, so a session that expired with nothing submitted says why. It never
+  affects the session, is sent in the background, and is dropped if it fails.
 - **Lifecycle.** Going to the background releases the camera and pauses. Photos already taken are
   kept, and the interrupted step restarts when the user returns.
 - **Speech.** Speech never blocks the flow, even on devices with a missing or unresponsive speech

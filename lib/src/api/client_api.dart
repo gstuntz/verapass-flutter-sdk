@@ -81,7 +81,7 @@ bool isClientToken(String token) => clientTokenPrefixes.any(token.startsWith);
 
 /// Keep in step with pubspec.yaml. Sent with each verify so the server can record which SDK
 /// (and platform) completed the session.
-const sdkVersion = '0.4.0';
+const sdkVersion = '0.4.1';
 
 String clientLabel() {
   final os = Platform.isIOS ? 'ios' : Platform.isAndroid ? 'android' : null;
@@ -119,6 +119,35 @@ class ClientApi {
     return _send(request);
   }
 
+  final Set<Future<void>> _reports = {};
+  bool _closed = false;
+
+  /// Tells veraPass what the person ran into ([code], e.g. `step_timeout`), so a session that
+  /// ends with nothing submitted shows why in its request log. Short labels only, never
+  /// messages. Runs in the background, never throws and never delays the flow.
+  void reportEvent(String code, {String? phase, int? step, String? pose, bool? retryable}) {
+    if (_closed) return;
+    final request = http.Request('POST', _base.replace(path: '${_base.path}/events'))
+      ..headers['X-Client-Token'] = _token
+      ..headers['Content-Type'] = 'application/json'
+      ..body = jsonEncode({
+        'code': code,
+        'phase': ?phase,
+        'step': ?step,
+        'pose': ?pose,
+        'retryable': ?retryable,
+        'client': clientLabel(),
+      });
+    late final Future<void> sent;
+    sent = _client
+        .send(request)
+        .timeout(const Duration(seconds: 10))
+        .then((response) => response.stream.drain<void>())
+        .then<void>((_) {}, onError: (Object _) {}) // diagnostics only: a failed report is dropped
+        .whenComplete(() => _reports.remove(sent));
+    _reports.add(sent);
+  }
+
   Future<ClientSession> _send(http.BaseRequest request) async {
     request.headers['X-Client-Token'] = _token;
     http.Response response;
@@ -144,7 +173,16 @@ class ClientApi {
     throw httpError(response.statusCode, detail);
   }
 
-  void close() => _client.close();
+  /// Releases the connection, once any error reports still being sent have gone.
+  void close() {
+    if (_closed) return;
+    _closed = true;
+    if (_reports.isEmpty) {
+      _client.close();
+    } else {
+      unawaited(Future.wait(List.of(_reports)).whenComplete(_client.close));
+    }
+  }
 }
 
 FaceVerificationException httpError(int status, String detail) {

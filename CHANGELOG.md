@@ -1,3 +1,7 @@
+## 0.4.1
+
+* Error reports: when the person sees an error (camera refused, a step timed out, the service couldn't be reached, ...) or closes the verification part-way, the SDK tells veraPass the error code and where it happened (phase, step and pose; short labels only, never messages or images). The session's request log then shows why a session expired with nothing submitted. Sent in the background: it never delays the flow, and a report that fails is dropped. No API changes.
+
 ## 0.4.0
 
 * Time limit: the intro says how long the person has ("You have 9 minutes to finish.") and a countdown appears in the last 2 minutes. New `FaceVerificationOptions.timeLimit` (default `true`) turns both off. Either way, an expired session is refused before capture starts and the attempt ends when time runs out. Uses the server's `expires_in`, so a wrong device clock doesn't matter. New messages `timeLimit` and `timeLeft` (English, Spanish, French; optional in custom message sets).

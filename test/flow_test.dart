@@ -170,6 +170,7 @@ class FakeServer {
   int? expiresIn; // seconds left; null: an older server that only sends expires_at
   String? reportedClient; // what the SDK reported about itself
   final tokensSeen = <String>[];
+  final reports = <Map<String, Object?>>[]; // error reports (POST .../events)
 
   Map<String, Object?> _session() => {
     'id': 'session-1',
@@ -189,6 +190,10 @@ class FakeServer {
     final token = request.headers['X-Client-Token'] ?? '';
     tokensSeen.add(token);
     if (!token.startsWith('vpct_')) return http.Response('{"detail":"Invalid or missing client token"}', 401);
+    if (request.url.path.endsWith('/events')) {
+      reports.add(jsonDecode(request.body) as Map<String, Object?>);
+      return http.Response('', 204);
+    }
     if (request.method == 'POST') {
       final body = utf8.decode(request.bodyBytes, allowMalformed: true);
       final fields = RegExp(r'name="(\w+)"').allMatches(body).map((m) => m.group(1)!).where((f) => f != 'client').toList();
@@ -276,6 +281,7 @@ void main() {
     expect(h.server.posts.single.$2, ['frames', 'frames', 'frames']);
     expect(h.cameraLog, ['open', 'close']); // camera released before submitting
     expect(h.results.single.passed, isTrue);
+    expect(h.server.reports, isEmpty); // nothing went wrong, nothing reported
 
     await tester.tap(find.text('Done'));
     await tester.pump();
@@ -297,7 +303,7 @@ void main() {
     await open(tester, h.view());
     await advance(tester, const Duration(seconds: 15));
 
-    expect(h.server.reportedClient, startsWith('flutter/0.4.0'));
+    expect(h.server.reportedClient, startsWith('flutter/0.4.1'));
   });
 
   testWidgets('one probe photo for sessions without a liveness challenge', (tester) async {
@@ -450,6 +456,10 @@ void main() {
     await tester.tap(find.text('Close'));
     await tester.pump();
     expect(h.outcome!.error!.code, FaceVerificationErrorCode.cameraDenied);
+    // veraPass hears why, once (closing after an error adds nothing)
+    expect(h.server.reports, [
+      {'code': 'camera_denied', 'phase': 'starting', 'retryable': true, 'client': clientLabel()},
+    ]);
   });
 
   testWidgets('no face: asks to position the face, times out, submits nothing', (tester) async {
@@ -461,6 +471,9 @@ void main() {
     await advance(tester, const Duration(seconds: 5));
     expect(find.textContaining('That took too long'), findsOneWidget);
     expect(h.server.posts, isEmpty);
+    expect(h.server.reports.single, {
+      'code': 'step_timeout', 'phase': 'capturing', 'step': 0, 'pose': 'frontal', 'retryable': true, 'client': clientLabel(),
+    });
   });
 
   testWidgets('multiple faces: asks for only one person, captures nothing', (tester) async {
@@ -609,6 +622,8 @@ void main() {
     expect(h.speaker.stops, greaterThan(0));
     expect(h.outcome!.error!.code, FaceVerificationErrorCode.cancelled);
     expect(h.server.posts, isEmpty);
+    expect(h.server.reports.single, containsPair('code', 'cancelled'));
+    expect(h.server.reports.single, containsPair('phase', 'capturing'));
   });
 
   testWidgets('a lost response: retry shows the stored result instead of capturing again', (tester) async {

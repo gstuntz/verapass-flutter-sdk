@@ -64,3 +64,6 @@ class FaceVerificationException implements Exception {
   @override
   String toString() => 'FaceVerificationException(${code.name}): $message';
 }
+
+/// `stepTimeout` -> `step_timeout`: the wire form of an error code (the web SDK's spelling).
+String snakeCase(String name) => name.replaceAllMapped(RegExp('[A-Z]'), (m) => '_${m[0]!.toLowerCase()}');
