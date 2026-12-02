@@ -98,8 +98,11 @@ class VerificationController extends ChangeNotifier {
   List<StepPose> _poses = const [];
   final List<Uint8List> _photos = [];
 
-  /// What each photo was made from, for the debug snapshot (debugReports only).
+  /// What each photo was made from, for the capture snapshot.
   final List<Map<String, Object?>> _photoInfo = [];
+
+  /// What was submitted; reported only if the server rejects it or submitting fails.
+  Map<String, Object?>? _snapshot;
   FrameSource? _source;
   StreamSubscription<CameraFrame>? _frameSub;
   CameraFrame? _latestFrame;
@@ -196,6 +199,7 @@ class VerificationController extends ChangeNotifier {
       completedSteps.clear();
       step = 0;
     }
+    _snapshot = null;
     _setBusy(FlowPhase.starting, messages.starting);
     try {
       if (!resume || _session == null) {
@@ -216,13 +220,17 @@ class VerificationController extends ChangeNotifier {
       _stopCountdown(); // the server decides from here
       _setBusy(FlowPhase.submitting, messages.submitting);
       unawaited(_speaker.say(messages.submitting, instruction: true));
-      if (options.debugReports) {
-        final video = !wantsClip ? 'not_requested' : !recording ? 'could_not_start' : clip == null ? 'failed_or_too_large' : '${clip.length} bytes';
-        _reportSnapshot(video: video, previewAspect: preview.aspect, previewMirrored: preview.mirrored);
-      }
+      final video = !wantsClip ? 'not_requested' : !recording ? 'could_not_start' : clip == null ? 'failed_or_too_large' : '${clip.length} bytes';
+      _snapshot = _captureSnapshot(video: video, previewAspect: preview.aspect, previewMirrored: preview.mirrored);
       final finished = await _api!.verify(List.of(_photos), liveness: _session!.checksLiveness, video: clip);
       run.check();
-      _showResult(finished.toResult());
+      final outcome = finished.toResult();
+      if (outcome.passed) {
+        _snapshot = null;
+      } else {
+        _sendSnapshot(); // e.g. "no face": was the photo itself bad?
+      }
+      _showResult(outcome);
     } on _Cancelled {
       // paused or closed; whoever cancelled owns the state
     } on FaceVerificationException catch (e, stack) {
@@ -247,6 +255,9 @@ class VerificationController extends ChangeNotifier {
       return await dependencies.detector();
     } catch (e, stack) {
       debugPrint('[verapass] Face detection unavailable, using timed capture: $e');
+      if (causeLabel(e) == 'symbols_stripped') {
+        debugPrint('[verapass] iOS: set Runner > Build Settings > Strip Style to "Non-Global Symbols" (see the README).');
+      }
       _detectorError = e;
       _detectorStack = stack;
       return null;
@@ -311,7 +322,7 @@ class VerificationController extends ChangeNotifier {
         'detector_unavailable',
         phase: snakeCase(phase.name),
         cause: causeLabel(detectorError),
-        debug: options.debugReports ? debugDetails(detectorError, _detectorStack) : null,
+        debug: debugDetails(detectorError, _detectorStack),
       );
     }
     phase = FlowPhase.capturing;
@@ -339,7 +350,7 @@ class VerificationController extends ChangeNotifier {
         frame = await _countdown(run, pose);
       }
       _photos.add(await dependencies.encodeJpeg(frame));
-      if (options.debugReports) _photoInfo.add(_describePhoto(frame, _photos.last, guided: detector != null));
+      _photoInfo.add(_describePhoto(frame, _photos.last, guided: detector != null));
       run.check();
       completedSteps.add(step);
       _setGuidance(messages.captured, good: true, arrow: null);
@@ -431,7 +442,8 @@ class VerificationController extends ChangeNotifier {
 
   void _showError(FaceVerificationException e, [StackTrace? stack]) {
     if (e.code == FaceVerificationErrorCode.cancelled) return;
-    _report(e.code, retryable: e.retryable, cause: causeLabel(e.cause), debug: options.debugReports ? debugDetails(e, stack) : null);
+    _report(e.code, retryable: e.retryable, cause: causeLabel(e.cause), debug: debugDetails(e, stack));
+    _sendSnapshot(); // only when submitting failed
     _stopCountdown();
     error = e;
     phase = FlowPhase.error;
@@ -469,25 +481,27 @@ class VerificationController extends ChangeNotifier {
     'jpeg_bytes': jpeg.length,
   };
 
-  /// debugReports: what was captured, sent just before submitting, so a "no face" or a
-  /// failed liveness check can be told apart from a bad photo (sideways, black, tiny).
-  void _reportSnapshot({required String video, double? previewAspect, bool? previewMirrored}) {
-    _api?.reportEvent(
-      'debug_snapshot',
-      phase: snakeCase(phase.name),
-      debug: {
-        'snapshot': {
-          'photos': _photoInfo,
-          'preview_aspect': previewAspect?.toStringAsFixed(3),
-          'preview_mirrored': previewMirrored,
-          'video': video,
-          'detector': _detector != null ? 'loaded' : 'unavailable',
-          'resolution': options.camera.resolution.name,
-          'lens': options.camera.lens.name,
-        },
-      },
-    );
+  /// What was captured: frame sizes, orientation and brightness of each photo, guided or
+  /// timed capture. Lets a "no face" or failed liveness check be told apart from a bad
+  /// photo (sideways, black, tiny).
+  Map<String, Object?> _captureSnapshot({required String video, double? previewAspect, bool? previewMirrored}) => {
+    'photos': List.of(_photoInfo),
+    'preview_aspect': previewAspect?.toStringAsFixed(3),
+    'preview_mirrored': previewMirrored,
+    'video': video,
+    'detector': _detector != null ? 'loaded' : 'unavailable',
+    'resolution': options.camera.resolution.name,
+    'lens': options.camera.lens.name,
+  };
+
+  /// Sends the capture snapshot once, if there is one.
+  void _sendSnapshot() {
+    final snapshot = _snapshot;
+    if (snapshot == null) return;
+    _snapshot = null;
+    _api?.reportEvent('debug_snapshot', phase: 'submitting', debug: {'snapshot': snapshot});
   }
+
 
   // --- Time limit ------------------------------------------------------------------------------
 

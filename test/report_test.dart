@@ -76,6 +76,13 @@ void main() {
     expect(causeLabel(const FileSystemException('x', '/p', OSError('No space', 28))), 'file:28');
     expect(causeLabel(PlatformException(code: 'a b/c')), 'platform:a_b_c');
     expect(causeLabel(Exception('anything')), 'other');
+    // iOS archive builds that stripped TensorFlow Lite's symbols (Strip Style "All Symbols")
+    expect(
+      causeLabel(ArgumentError("Failed to lookup symbol 'TfLiteInterpreterOptionsCreate': dlsym(RTLD_DEFAULT, x): symbol not found")),
+      'symbols_stripped',
+    );
+    expect(causeLabel(ArgumentError('something else')), 'argument_error');
+    expect(causeLabel(RangeError('out of range')), 'range_error');
   });
 
   test('a report can carry the cause', () async {

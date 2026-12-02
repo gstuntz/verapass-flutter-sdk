@@ -1,3 +1,10 @@
+## 0.4.4
+
+* Docs, iOS: TestFlight and App Store builds need **Strip Style: Non-Global Symbols** on the Runner target. Archiving strips all symbols by default, so on-device face detection can't load on any device (TensorFlow Lite is looked up by symbol name); builds run from Xcode aren't affected. See the README's iOS setup.
+* Error reports name it: cause `symbols_stripped` instead of `argument_error`, plus a hint in the debug console.
+* Error reports now always carry the technical details (error message, what it wrapped, stack trace), with file paths on the device removed. `FaceVerificationOptions.debugReports` is deprecated and has no effect.
+* The capture snapshot (each photo's size, orientation and brightness) is sent only when the server rejects the photos or submitting fails, not on every verification.
+
 ## 0.4.3
 
 * Fix: when the on-device face detection model couldn't load, the fallback to timed capture threw an `ArgumentError` instead, so the verification failed at start (`serviceUnavailable`, cause `argument_error`) on every attempt. It now falls back as intended and reports `detector_unavailable` with what failed.

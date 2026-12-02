@@ -127,7 +127,7 @@ Use `clientToken: 'vpct_…'` for a single session (no retry after a result), or
 | `theme` | follows app | `FaceVerificationTheme(brightness:, accentColor:, backgroundColor:, textColor:)`. |
 | `camera` | front, 720p | `FaceCameraOptions(lens: front \| back, resolution: medium \| high \| veryHigh)`. |
 | `stepTimeout` | 30 s | Time per step before the user is offered a retry. |
-| `debugReports` | `false` | Test builds only: error reports also carry the full error message and stack trace, and a capture snapshot (frame sizes, orientation, photo brightness) is sent before submitting. Messages can include file paths on the device, so leave it off in production releases. |
+| `debugReports` | | Deprecated, no effect: error reports always carry the full details (see **Error reports**). |
 
 ## Liveness video (optional)
 
@@ -159,6 +159,26 @@ The SDK never records audio, so it never asks for the microphone, and
 `NSMicrophoneUsageDescription` isn't needed. The camera plugin does contain audio-capture code,
 though. If App Store Connect ever reports a missing microphone purpose string (ITMS-90683), add the
 key with a truthful description (for example "Not used").
+
+**Required for TestFlight and App Store builds: keep the face-detection symbols.** On-device face
+detection (TensorFlow Lite) is looked up by symbol name. Archiving (`flutter build ipa`, or
+Product > Archive in Xcode) strips all symbols by default, and then face detection can't load on any
+device: the SDK falls back to timed capture, which is less reliable, and reports
+`detector_unavailable` with cause `symbols_stripped`. Builds run from Xcode or `flutter run` aren't
+stripped, so this only shows up in TestFlight and the App Store. To fix it:
+
+1. In Xcode, select **Runner** (target) > **Build Settings** > **Strip Style**.
+2. Change it from **All Symbols** to **Non-Global Symbols**, for every configuration (including
+   each flavour's Release and Profile).
+
+Equivalently, add `STRIP_STYLE = "non-global";` to each Runner configuration in
+`ios/Runner.xcodeproj/project.pbxproj`. To check an archived build, count the symbols in its
+binary; 0 means face detection can't load:
+
+```sh
+unzip -o -q build/ios/ipa/*.ipa 'Payload/*.app/*' -d /tmp/ipa
+nm -gU /tmp/ipa/Payload/Runner.app/Runner | grep -c TfLiteInterpreter
+```
 
 ### Android setup
 
@@ -205,13 +225,17 @@ interrupt the flow.
   and un-mirrored (the server's convention), encoded as JPEG in a background isolate. Nothing is
   stored on the device.
 - **Error reports.** When the person sees an error, or closes the verification part-way, the SDK
-  tells veraPass the error code and where it happened, e.g. `{"code": "step_timeout", "phase":
-  "capturing", "step": 1, "pose": "turn_left"}`, with the session's client token. It may add what
-  failed underneath (`"cause": "camera:videoRecordingFailed"`) and the device model and OS version
-  (`"device": "iPhone12,1; iOS 17.4"`). Short labels only: no messages, images, names or device
-  identifiers. It shows in the
-  session's request log, so a session that expired with nothing submitted says why. It never
-  affects the session, is sent in the background, and is dropped if it fails.
+  tells veraPass what happened, so a session that ended without a result says why. Each report has
+  the error code and where it happened, e.g. `{"code": "step_timeout", "phase": "capturing",
+  "step": 1, "pose": "turn_left"}`, what failed underneath (`"cause": "camera:videoRecordingFailed"`),
+  the device model and OS version (`"device": "iPhone12,1; iOS 17.4"`), and technical details: the
+  error message, what it wrapped and the stack trace. File paths on the device are removed from
+  them. If the server rejects the photos (for example "no face"), the SDK also sends what it
+  captured: each photo's size, orientation and brightness, never the photo. Reports are always on.
+  They never contain images, names or device identifiers, and are shown only to veraPass platform
+  admins, in the session's request log. They never affect the session, are sent in the background,
+  and are dropped if they fail. For App Store privacy details, this is diagnostic data, not linked
+  to the user and not used for tracking.
 - **Without on-device face detection.** If the face detection model can't load on a device, the
   SDK uses timed capture (each instruction, a 3-2-1 countdown, then the photo) and reports
   `detector_unavailable` with what failed. The server still checks every photo.

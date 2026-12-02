@@ -172,6 +172,9 @@ class FakeServer {
   final tokensSeen = <String>[];
   final reports = <Map<String, Object?>>[]; // error reports (POST .../events)
 
+  /// The reports without their `debug` details, to compare the labels exactly.
+  List<Map<String, Object?>> get labels => [for (final r in reports) Map.of(r)..remove('debug')];
+
   Map<String, Object?> _session() => {
     'id': 'session-1',
     'status': status,
@@ -303,7 +306,7 @@ void main() {
     await open(tester, h.view());
     await advance(tester, const Duration(seconds: 15));
 
-    expect(h.server.reportedClient, startsWith('flutter/0.4.3'));
+    expect(h.server.reportedClient, startsWith('flutter/0.4.4'));
   });
 
   testWidgets('one probe photo for sessions without a liveness challenge', (tester) async {
@@ -457,7 +460,7 @@ void main() {
     await tester.pump();
     expect(h.outcome!.error!.code, FaceVerificationErrorCode.cameraDenied);
     // veraPass hears why, once (closing after an error adds nothing)
-    expect(h.server.reports, [
+    expect(h.server.labels, [
       {'code': 'camera_denied', 'phase': 'starting', 'retryable': true, 'client': clientLabel()},
     ]);
   });
@@ -468,7 +471,7 @@ void main() {
     await advance(tester, const Duration(milliseconds: 500));
 
     expect(h.errors.single.code, FaceVerificationErrorCode.serviceUnavailable);
-    expect(h.server.reports.single, {
+    expect(h.server.labels.single, {
       'code': 'service_unavailable', 'phase': 'starting', 'retryable': true, 'cause': 'state_error', 'client': clientLabel(),
     });
   });
@@ -484,36 +487,45 @@ void main() {
     expect(h.errors, isEmpty);
     expect(find.text('Verification complete'), findsOneWidget);
     expect(h.server.posts.single.$2, ['frames', 'frames', 'frames']);
-    expect(h.server.reports, [
+    expect(h.server.labels, [
       {'code': 'detector_unavailable', 'phase': 'starting', 'cause': 'state_error', 'client': clientLabel()},
     ]);
+    expect((h.server.reports.single['debug']! as Map)['error'], contains('model failed to load'));
   });
 
-  group('debugReports', () {
-    const debugOn = FaceVerificationOptions(debugReports: true);
-
+  group('error details', () {
     testWidgets('errors carry the message, what it wrapped, and the stack', (tester) async {
       final h = Harness(cameraError: StateError('camera exploded'));
-      await open(tester, h.view(options: debugOn));
+      await open(tester, h.view());
       await advance(tester, const Duration(milliseconds: 500));
 
-      final report = h.server.reports.single;
-      expect(report['code'], 'service_unavailable');
-      final debug = report['debug']! as Map<String, Object?>;
+      final debug = h.server.reports.single['debug']! as Map<String, Object?>;
       expect(debug['cause'], contains('camera exploded'));
       expect(debug['stack'], isA<List<Object?>>().having((l) => l, 'lines', isNotEmpty));
       expect((debug['stack']! as List).every((l) => (l as String).length <= 300), isTrue);
     });
 
-    testWidgets('a detector that cannot load: details, then a capture snapshot before submitting', (tester) async {
+    testWidgets('file paths on the device are never sent; URLs and package names stay', (tester) async {
+      final h = Harness(
+        cameraError: StateError('open /var/mobile/Containers/Data/Application/ABC/tmp/x.mp4 and file:///private/var/y.jpg '
+            'via https://api.test/v1/client at package:verapass/src/x.dart'),
+      );
+      await open(tester, h.view());
+      await advance(tester, const Duration(milliseconds: 500));
+
+      final cause = (h.server.reports.single['debug']! as Map)['cause']! as String;
+      expect(cause, isNot(contains('/var/mobile')));
+      expect(cause, isNot(contains('/private/var')));
+      expect(cause, contains('open [path] and [path] via https://api.test/v1/client at package:verapass/src/x.dart'));
+    });
+
+    testWidgets('a rejected check sends what was captured', (tester) async {
       Future<FakeUser> failingLoad() async => throw StateError('model failed to load');
-      final h = Harness(detector: failingLoad);
-      await open(tester, h.view(options: debugOn));
+      final h = Harness(detector: failingLoad, server: FakeServer()..verifyStatus = 'liveness_failed');
+      await open(tester, h.view());
       await advance(tester, const Duration(seconds: 20));
 
-      expect(find.text('Verification complete'), findsOneWidget);
       expect(h.server.reports.map((r) => r['code']), ['detector_unavailable', 'debug_snapshot']);
-      expect((h.server.reports.first['debug']! as Map)['error'], contains('model failed to load'));
       final snapshot = (h.server.reports.last['debug']! as Map)['snapshot']! as Map;
       expect(snapshot['detector'], 'unavailable');
       expect(snapshot['video'], 'not_requested');
@@ -527,14 +539,12 @@ void main() {
       });
     });
 
-    testWidgets('off by default: reports stay labels only', (tester) async {
-      Future<FakeUser> failingLoad() async => throw StateError('model failed to load');
-      final h = Harness(detector: failingLoad);
+    testWidgets('a failed submit sends the error, then what was captured', (tester) async {
+      final h = Harness(server: FakeServer()..verifyError = 500);
       await open(tester, h.view());
-      await advance(tester, const Duration(seconds: 20));
+      await advance(tester, const Duration(seconds: 15));
 
-      expect(h.server.reports.map((r) => r['code']), ['detector_unavailable']);
-      expect(h.server.reports.single.containsKey('debug'), isFalse);
+      expect(h.server.reports.map((r) => r['code']), [isNot('debug_snapshot'), 'debug_snapshot']);
     });
   });
 
@@ -547,7 +557,7 @@ void main() {
     await advance(tester, const Duration(seconds: 5));
     expect(find.textContaining('That took too long'), findsOneWidget);
     expect(h.server.posts, isEmpty);
-    expect(h.server.reports.single, {
+    expect(h.server.labels.single, {
       'code': 'step_timeout', 'phase': 'capturing', 'step': 0, 'pose': 'frontal', 'retryable': true, 'client': clientLabel(),
     });
   });
