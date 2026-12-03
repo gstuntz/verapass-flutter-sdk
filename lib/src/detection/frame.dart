@@ -26,6 +26,7 @@ class CameraFrame {
     required this.planes,
     this.rotationDegrees = 0,
     this.mirrored = false,
+    this.crop,
   });
 
   final int width;
@@ -34,6 +35,21 @@ class CameraFrame {
   final List<FramePlane> planes;
   final int rotationDegrees;
   final bool mirrored;
+
+  /// Only this part of the upright frame goes into [toJpeg] (an ID document's outline);
+  /// null for the whole frame.
+  final FrameRegion? crop;
+
+  /// The same frame, limited to [region] of its upright view.
+  CameraFrame cropped(FrameRegion region) => CameraFrame(
+    width: width,
+    height: height,
+    format: format,
+    planes: planes,
+    rotationDegrees: rotationDegrees,
+    mirrored: mirrored,
+    crop: region,
+  );
 
   bool get _quarterTurn => rotationDegrees % 180 != 0;
   int get uprightWidth => _quarterTurn ? height : width;
@@ -115,11 +131,11 @@ class CameraFrame {
   /// A JPEG of the upright, unmirrored frame (what the server expects). CPU-heavy: call
   /// it from a background isolate (see [encodeFrameJpeg]).
   Uint8List toJpeg({int quality = 90}) {
-    final uw = uprightWidth, uh = uprightHeight;
-    final image = img.Image(width: uw, height: uh);
-    for (var v = 0; v < uh; v++) {
-      for (var u = 0; u < uw; u++) {
-        final (sx, sy) = _sourceOf(u, v);
+    final region = crop ?? FrameRegion(0, 0, uprightWidth, uprightHeight);
+    final image = img.Image(width: region.width, height: region.height);
+    for (var v = 0; v < region.height; v++) {
+      for (var u = 0; u < region.width; u++) {
+        final (sx, sy) = _sourceOf(region.left + u, region.top + v);
         final (r, g, b) = _rgbAt(sx, sy);
         image.setPixelRgb(u, v, r, g, b);
       }
@@ -145,6 +161,38 @@ class Letterbox {
 /// Top-level so it can run in a background isolate (`compute(encodeFrameJpeg, frame)`).
 Uint8List encodeFrameJpeg(CameraFrame frame) => frame.toJpeg();
 
+/// How wide the document outline is, as a share of the preview's width (the view draws it).
+const documentOutline = 0.88;
+
+/// A rectangle of the upright frame, in pixels.
+class FrameRegion {
+  const FrameRegion(this.left, this.top, this.width, this.height);
+  final int left;
+  final int top;
+  final int width;
+  final int height;
+
+  @override
+  bool operator ==(Object other) => other is FrameRegion && other.left == left && other.top == top && other.width == width && other.height == height;
+  @override
+  int get hashCode => Object.hash(left, top, width, height);
+  @override
+  String toString() => 'FrameRegion($left, $top, ${width}x$height)';
+}
+
+/// The part of an upright [width] x [height] frame inside the document outline, plus a
+/// [margin] on each side: what the person framed. The preview fills a [boxAspect] box
+/// (cropping, never stretching) and the outline is [outline] of the box's width, centered,
+/// [aspect] wide for 1 high. Sending only this keeps the background out of the photo, so the
+/// server's sharpness and glare checks judge the document itself.
+FrameRegion documentRegion(int width, int height, double aspect, {double boxAspect = 3 / 4, double outline = documentOutline, double margin = 0.06}) {
+  final visibleWidth = width / height > boxAspect ? height * boxAspect : width.toDouble();
+  final cardWidth = visibleWidth * outline;
+  final w = (cardWidth * (1 + 2 * margin)).round().clamp(1, width);
+  final h = (cardWidth / aspect + cardWidth * 2 * margin).round().clamp(1, height);
+  return FrameRegion((width - w) ~/ 2, (height - h) ~/ 2, w, h);
+}
+
 /// What a quick look at a document photo finds wrong, before it is sent: shown as a hint
 /// (the server has the final say and asks for a retake when it can't use the photo).
 enum DocumentPhotoProblem { blurry, glare }
@@ -155,6 +203,8 @@ enum DocumentPhotoProblem { blurry, glare }
 DocumentPhotoProblem? documentPhotoProblem(CameraFrame frame) {
   final w = frame.uprightWidth, h = frame.uprightHeight;
   if (w < 8 || h < 8) return null;
+  // The document: its outline when cropped, else the middle 80% of the frame.
+  final region = frame.crop ?? FrameRegion(w ~/ 10, h ~/ 10, w * 8 ~/ 10, h * 8 ~/ 10);
   const grid = 48;
   final edges = <int>[];
   var white = 0;
@@ -164,11 +214,10 @@ DocumentPhotoProblem? documentPhotoProblem(CameraFrame frame) {
     return (r * 299 + g * 587 + b * 114) ~/ 1000;
   }
 
-  // The middle 80%, where the document is.
   for (var gy = 0; gy < grid; gy++) {
     for (var gx = 0; gx < grid; gx++) {
-      final u = w ~/ 10 + (gx * 2 + 1) * (w * 8 ~/ 10) ~/ (grid * 2);
-      final v = h ~/ 10 + (gy * 2 + 1) * (h * 8 ~/ 10) ~/ (grid * 2);
+      final u = region.left + (gx * 2 + 1) * region.width ~/ (grid * 2);
+      final v = region.top + (gy * 2 + 1) * region.height ~/ (grid * 2);
       final c = luma(u, v);
       if (c >= 250) white++;
       edges.add((luma(u + 1, v) - c).abs() + (luma(u, v + 1) - c).abs());

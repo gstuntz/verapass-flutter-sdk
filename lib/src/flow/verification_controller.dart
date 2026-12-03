@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../api/client_api.dart';
 import '../detection/face.dart';
@@ -525,7 +526,10 @@ class VerificationController extends ChangeNotifier {
         await Future<void>.delayed(const Duration(milliseconds: 30));
         run.check();
       }
-      final frame = _latestFrame!;
+      // Only what is inside the outline (plus a margin), like the web SDK: the background
+      // would otherwise count against the server's sharpness and glare checks.
+      final whole = _latestFrame!;
+      final frame = whole.cropped(documentRegion(whole.uprightWidth, whole.uprightHeight, documentAspect));
       final photo = await dependencies.encodeJpeg(frame);
       run.check();
       final problem = documentPhotoProblem(frame);
@@ -778,7 +782,13 @@ class VerificationController extends ChangeNotifier {
     // Not awaited: cancelling a broadcast-stream subscription can stay pending, and a plain
     // listener holds nothing that needs releasing.
     unawaited(subscription?.cancel());
-    if (source != null) await source.close();
+    if (source == null) return;
+    // Take the preview off screen before the camera goes: a preview still on screen for one
+    // more frame would draw a disposed camera (a red error box in debug builds). Bounded, so a
+    // backgrounded app, which draws no frames, still releases the camera at once.
+    _notify();
+    await SchedulerBinding.instance.endOfFrame.timeout(const Duration(milliseconds: 150), onTimeout: () {});
+    await source.close();
   }
 
   Future<String> _getToken() async {

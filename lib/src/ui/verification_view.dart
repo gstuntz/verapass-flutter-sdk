@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../detection/frame.dart';
 import '../errors.dart';
 import '../flow/ports.dart';
 import '../flow/verification_controller.dart';
@@ -609,7 +610,7 @@ class _CardOverlay extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final width = size.width * 0.88;
+    final width = size.width * documentOutline; // what documentRegion crops to
     final card = RRect.fromRectAndRadius(Rect.fromCenter(center: size.center(Offset.zero), width: width, height: width / aspect), const Radius.circular(14));
     canvas.drawPath(Path.combine(PathOperation.difference, Path()..addRect(Offset.zero & size), Path()..addRRect(card)), Paint()..color = mask);
     canvas.drawRRect(

@@ -44,7 +44,9 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
-  final apiUrl = TextEditingController(text: 'https://api.verapass.app');
+  final apiUrl = TextEditingController(
+    text: const String.fromEnvironment('VERAPASS_API_URL').isNotEmpty ? const String.fromEnvironment('VERAPASS_API_URL') : 'https://api.verapass.app',
+  );
   // The demo server runs on the developer's computer: the Android emulator reaches it at
   // 10.0.2.2, the iOS simulator at localhost; a real phone needs the computer's LAN address.
   final demoServer = TextEditingController(
@@ -52,7 +54,7 @@ class _HomePageState extends State<HomePage> {
         ? const String.fromEnvironment('DEMO_SERVER')
         : (Platform.isAndroid ? 'http://10.0.2.2:5181' : 'http://localhost:5181'),
   );
-  String reference = 'uploaded';
+  String reference = const String.fromEnvironment('DEMO_REFERENCE', defaultValue: 'uploaded');
   bool voice = true;
   bool instructions = true;
   String language = 'en';
@@ -135,6 +137,7 @@ class _HomePageState extends State<HomePage> {
                 items: const [
                   DropdownMenuItem(value: 'uploaded', child: Text('The photo set on the demo server')),
                   DropdownMenuItem(value: 'bolden', child: Text("Test person (you won't match)")),
+                  DropdownMenuItem(value: 'document', child: Text('Photograph my ID (document check)')),
                 ],
                 onChanged: (v) => setState(() => reference = v!),
               ),

@@ -151,6 +151,20 @@ void documentPhotoTests() {
     test('a washed-out middle is glare', () {
       expect(documentPhotoProblem(_gray(400, (x, y) => (x > 100 && x < 300) ? 255 : ((x ~/ 3).isEven ? 30 : 220))), DocumentPhotoProblem.glare);
     });
+    test('the outline region: what the person framed, plus a margin, inside the frame', () {
+      // a 1080x1920 portrait stream shown in the 3:4 preview: its full width is visible
+      final card = documentRegion(1080, 1920, 1.586);
+      expect(card, const FrameRegion(8, 603, 1064, 713));
+      // a wide frame: only the middle 3:4 is visible, and the card stays inside the frame
+      final wide = documentRegion(1920, 1080, 1.586);
+      expect(wide.left >= 0 && wide.left + wide.width <= 1920, isTrue);
+      expect(wide.width, closeTo(1080 * 0.75 * 0.88 * 1.12, 1));
+    });
+    test('a cropped photo is encoded at the crop size', () {
+      final frame = _gray(400, (x, y) => (x ~/ 3).isEven ? 30 : 220).cropped(const FrameRegion(50, 100, 300, 120));
+      final jpeg = img.decodeJpg(frame.toJpeg())!;
+      expect((jpeg.width, jpeg.height), (300, 120));
+    });
     test('a frame too small to judge gives no hint', () {
       expect(documentPhotoProblem(_gray(4, (x, y) => 0)), isNull);
     });
