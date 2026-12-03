@@ -22,11 +22,12 @@ import '../options.dart';
 const clipBitrate = 250000;
 const clipMaxBytes = 3 * 1024 * 1024;
 
-class CameraFrameSource implements FrameSource {
+class CameraFrameSource implements FrameSource, StillCamera {
   CameraFrameSource(this.options);
 
   final FaceCameraOptions options;
   CameraController? _controller;
+  bool get _streamsFrames => options.resolution != FaceCameraResolution.max;
   final _frames = StreamController<CameraFrame>.broadcast();
   bool _closed = false;
 
@@ -66,6 +67,7 @@ class CameraFrameSource implements FrameSource {
         FaceCameraResolution.medium => ResolutionPreset.medium,
         FaceCameraResolution.high => ResolutionPreset.high,
         FaceCameraResolution.veryHigh => ResolutionPreset.veryHigh,
+        FaceCameraResolution.max => ResolutionPreset.max,
       },
       enableAudio: false,
       // Only used by the optional liveness clip: ~30 KB per second.
@@ -76,7 +78,8 @@ class CameraFrameSource implements FrameSource {
       await controller.initialize();
       if (_closed) return;
       await controller.lockCaptureOrientation(DeviceOrientation.portraitUp);
-      await controller.startImageStream(_onImage);
+      // At max resolution, frames would be full-sensor images many times a second: photos only.
+      if (_streamsFrames) await controller.startImageStream(_onImage);
     } on CameraException catch (e) {
       throw _map(e);
     } catch (e) {
@@ -138,6 +141,22 @@ class CameraFrameSource implements FrameSource {
     } on Object catch (e) {
       debugPrint('[verapass] Liveness clip failed: $e');
       return null;
+    }
+  }
+
+  @override
+  Future<Uint8List> takePhoto() async {
+    final controller = _controller;
+    if (controller == null || _closed || !controller.value.isInitialized) {
+      throw const FaceVerificationException(FaceVerificationErrorCode.cameraUnavailable, 'The camera is not open');
+    }
+    try {
+      final file = await controller.takePicture();
+      final bytes = await file.readAsBytes();
+      unawaited(File(file.path).delete().catchError((Object _) => File(file.path)));
+      return bytes;
+    } on CameraException catch (e) {
+      throw _map(e);
     }
   }
 

@@ -160,6 +160,12 @@ void documentPhotoTests() {
       expect(wide.left >= 0 && wide.left + wide.width <= 1920, isTrue);
       expect(wide.width, closeTo(1080 * 0.75 * 0.88 * 1.12, 1));
     });
+    test('rgba frames read like the others', () {
+      final rgba = CameraFrame(width: 1, height: 1, format: FrameFormat.rgba8888, planes: [FramePlane(Uint8List.fromList([10, 20, 30, 255]), bytesPerRow: 4, bytesPerPixel: 4)]);
+      final jpeg = img.decodeJpg(rgba.toJpeg(quality: 100))!;
+      final p = jpeg.getPixel(0, 0);
+      expect((p.r.toInt() - 10).abs() < 6 && (p.g.toInt() - 20).abs() < 6 && (p.b.toInt() - 30).abs() < 6, isTrue);
+    });
     test('a cropped photo is encoded at the crop size', () {
       final frame = _gray(400, (x, y) => (x ~/ 3).isEven ? 30 : 220).cropped(const FrameRegion(50, 100, 300, 120));
       final jpeg = img.decodeJpg(frame.toJpeg())!;

@@ -30,7 +30,7 @@ enum FlowPhase { intro, starting, documentChoice, documentCapture, documentRevie
 enum DocumentSide { front, back }
 
 /// The camera for ID documents: the back camera, at the highest preset (small print).
-const documentCamera = FaceCameraOptions(lens: FaceCameraLens.back, resolution: FaceCameraResolution.veryHigh);
+const documentCamera = FaceCameraOptions(lens: FaceCameraLens.back, resolution: FaceCameraResolution.max);
 
 /// Which side of the screen the turn arrow points to.
 enum ArrowSide { left, right }
@@ -522,20 +522,9 @@ class VerificationController extends ChangeNotifier {
       _notify();
       await (_takeRequest = Completer<void>()).future;
       run.check();
-      while (_latestFrame == null) {
-        await Future<void>.delayed(const Duration(milliseconds: 30));
-        run.check();
-      }
-      // Only what is inside the outline (plus a margin), like the web SDK: the background
-      // would otherwise count against the server's sharpness and glare checks.
-      final whole = _latestFrame!;
-      final frame = whole.cropped(documentRegion(whole.uprightWidth, whole.uprightHeight, documentAspect));
-      final photo = await dependencies.encodeJpeg(frame);
-      run.check();
-      final problem = documentPhotoProblem(frame);
-      await _closeCamera();
+      final (photo, problem) = await _takeDocumentPhoto(run);
       documentPhoto = photo;
-      documentPhotoHint = problem == null ? null : messages.documentProblems[problem.name];
+      documentPhotoHint = problem == null ? null : messages.documentProblems[problem];
       phase = FlowPhase.documentReview;
       _notify();
       final use = await (_useChoice = Completer<bool>()).future;
@@ -545,13 +534,43 @@ class VerificationController extends ChangeNotifier {
     }
   }
 
+  /// The photo inside the outline (plus a margin), like the web SDK: the background would
+  /// otherwise count against the server's sharpness and glare checks. A full-resolution photo
+  /// where the camera can take one (small print, barcodes, a screen's pixel grid), else the
+  /// latest frame. Closes the camera.
+  Future<(Uint8List, String?)> _takeDocumentPhoto(_Run run) async {
+    final source = _source;
+    final prepare = dependencies.prepareDocumentPhoto;
+    if (source is StillCamera && prepare != null) {
+      final previewAspect = _source?.previewAspectRatio;
+      final still = await (source as StillCamera).takePhoto();
+      run.check();
+      await _closeCamera();
+      _setBusy(FlowPhase.starting, messages.documentChecking);
+      final prepared = await prepare(still, outlineAspect: documentAspect, previewAspect: previewAspect);
+      run.check();
+      return (prepared.jpeg, prepared.problem);
+    }
+    while (_latestFrame == null) {
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      run.check();
+    }
+    final whole = _latestFrame!;
+    final frame = whole.cropped(documentRegion(whole.uprightWidth, whole.uprightHeight, documentAspect));
+    final photo = await dependencies.encodeJpeg(frame);
+    run.check();
+    final problem = documentPhotoProblem(frame);
+    await _closeCamera();
+    return (photo, problem?.name);
+  }
+
   /// The back camera; on a device without one (some tablets), the app's camera instead.
   Future<void> _openDocumentCamera() async {
     try {
       await _openCamera(documentCamera);
     } on FaceVerificationException catch (e) {
       if (e.code != FaceVerificationErrorCode.cameraNotFound || options.camera.lens == FaceCameraLens.back) rethrow;
-      await _openCamera(FaceCameraOptions(lens: options.camera.lens, resolution: FaceCameraResolution.veryHigh));
+      await _openCamera(FaceCameraOptions(lens: options.camera.lens, resolution: FaceCameraResolution.max));
     }
   }
 

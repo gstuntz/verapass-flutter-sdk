@@ -8,7 +8,8 @@ import 'result.dart';
 enum FaceCameraLens { front, back }
 
 /// Capture resolution: [high] (720p) is a good balance of detail and speed on phones.
-enum FaceCameraResolution { medium, high, veryHigh }
+/// [max] is for ID documents: full-resolution photos, with no frame stream (no guidance).
+enum FaceCameraResolution { medium, high, veryHigh, max }
 
 /// Which ID document the person photographs, for sessions that check
 /// [FaceCheck.document]: a [passport] (its photo page) or an [idCard] (front and back: a

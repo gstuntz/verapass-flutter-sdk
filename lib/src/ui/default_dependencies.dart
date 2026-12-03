@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../detection/frame.dart';
 import '../flow/ports.dart';
 import '../platform/camera_frame_source.dart';
+import '../platform/document_still.dart';
 import '../platform/tflite_face_detector.dart';
 import '../platform/tts_speaker.dart';
 
@@ -13,4 +14,5 @@ final defaultFlowDependencies = FlowDependencies(
   detector: TfliteFaceDetector.load,
   speaker: TtsSpeaker.create,
   encodeJpeg: (frame) => compute(encodeFrameJpeg, frame),
+  prepareDocumentPhoto: prepareDocumentStill,
 );

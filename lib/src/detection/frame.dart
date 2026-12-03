@@ -4,7 +4,7 @@ import 'package:image/image.dart' as img;
 
 /// Pixel layouts the camera plugins deliver (Android: YUV 4:2:0; iOS: BGRA), plus RGB for
 /// frames that don't come from a camera (tests).
-enum FrameFormat { yuv420, bgra8888, rgb888 }
+enum FrameFormat { yuv420, bgra8888, rgb888, rgba8888 }
 
 class FramePlane {
   const FramePlane(this.bytes, {required this.bytesPerRow, this.bytesPerPixel = 1});
@@ -92,6 +92,10 @@ class CameraFrame {
       case FrameFormat.rgb888:
         final p = planes[0];
         final i = y * p.bytesPerRow + x * 3;
+        return (p.bytes[i], p.bytes[i + 1], p.bytes[i + 2]);
+      case FrameFormat.rgba8888:
+        final p = planes[0];
+        final i = y * p.bytesPerRow + x * 4;
         return (p.bytes[i], p.bytes[i + 1], p.bytes[i + 2]);
       case FrameFormat.yuv420:
         final yp = planes[0], up = planes[1], vp = planes[2];

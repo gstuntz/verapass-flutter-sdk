@@ -34,6 +34,17 @@ abstract class FrameSource {
   Future<void> close();
 }
 
+/// A camera that can also take a full-resolution photo (an ID document's small print and
+/// barcode need more than video frames). Optional: a [FrameSource] that doesn't implement it
+/// gives the document its latest frame instead.
+abstract interface class StillCamera {
+  /// A JPEG at the camera's full resolution, upright (or with its orientation recorded).
+  Future<Uint8List> takePhoto();
+}
+
+/// A document photo ready to send, and what a quick look at it found.
+typedef PreparedDocumentPhoto = ({Uint8List jpeg, String? problem});
+
 /// Finds faces in a frame (normalized coordinates of the upright, unmirrored frame).
 abstract class FaceDetector {
   Future<List<ObservedFace>> detect(CameraFrame frame);
@@ -58,6 +69,7 @@ class FlowDependencies {
     required this.speaker,
     required this.encodeJpeg,
     this.api = _defaultApi,
+    this.prepareDocumentPhoto,
   });
 
   final FrameSource Function(FaceCameraOptions options) frameSource;
@@ -67,6 +79,11 @@ class FlowDependencies {
   final Speaker Function(bool enabled, String locale) speaker;
   final Future<Uint8List> Function(CameraFrame frame) encodeJpeg;
   final ClientApi Function(Uri apiUrl, String token) api;
+
+  /// Turns a [StillCamera] photo into the document photo sent: cropped to the outline
+  /// ([outlineAspect] wide for 1 high, in a preview [previewAspect] wide for 1 high), resized,
+  /// re-encoded, and checked for blur and glare. Null: the platform's.
+  final Future<PreparedDocumentPhoto> Function(Uint8List photo, {required double outlineAspect, double? previewAspect})? prepareDocumentPhoto;
 
   static ClientApi _defaultApi(Uri apiUrl, String token) => ClientApi(apiUrl, token);
 }

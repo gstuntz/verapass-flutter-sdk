@@ -1,6 +1,7 @@
 ## 0.5.0
 
 * **ID document capture.** Sessions that check `document` now work: the person chooses a passport or an ID card, photographs it with the back camera inside a document outline (a passport's photo page, or an ID card's front and back), and confirms or retakes each photo before it is sent. A quick on-device check flags blur and glare as a hint. If veraPass can't use a photo (`blurry`, `glare`, `too_small`, `unreadable`, `no_portrait`), the person retakes it with the reason (reported as `document_retake`). The document's photo is the reference for face match. Before 0.5.0 the SDK ignored the `document` check and refused such sessions with `referenceMissing`.
+* Document photos are full-resolution stills (the camera's `max` preset, no frame stream; brought down to at most 3200 px), so small print reads well; the whole photo is sent, because a still often shows more than the preview did. Tested on an iPhone 17 Pro: accepted, read and matched. New: `FaceCameraResolution.max`, and the `StillCamera` port (testing library) for fakes.
 * New: `FaceCheck.document`, `FaceFailureCode.documentRejected`, `FaceDocumentKind`, and `FaceVerificationOptions.documentKinds` (default passport and ID card; with one kind the choice screen is skipped).
 * New messages for the document screens (English, Spanish, French), with English defaults, so custom message sets keep compiling; `copyWith` takes the document texts.
 

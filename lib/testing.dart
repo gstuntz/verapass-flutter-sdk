@@ -12,7 +12,7 @@ import 'src/ui/verification_view.dart' as view;
 
 export 'src/detection/face.dart' show NormalizedBox, NormalizedPoint, ObservedFace;
 export 'src/detection/frame.dart' show CameraFrame, FrameFormat, FramePlane, encodeFrameJpeg;
-export 'src/flow/ports.dart' show FaceDetector, FlowDependencies, FrameSource, Speaker;
+export 'src/flow/ports.dart' show FaceDetector, FlowDependencies, FrameSource, PreparedDocumentPhoto, Speaker, StillCamera;
 export 'src/platform/tflite_face_detector.dart' show TfliteFaceDetector;
 export 'src/platform/tts_speaker.dart' show SilentSpeaker, TtsSpeaker;
 

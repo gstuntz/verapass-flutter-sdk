@@ -73,6 +73,16 @@ class FakeCamera implements FrameSource {
   }
 }
 
+/// A camera that also takes full-resolution photos, like the real one.
+class FakeStillCamera extends FakeCamera implements StillCamera {
+  FakeStillCamera(super.log);
+  @override
+  Future<Uint8List> takePhoto() async {
+    log.add('photo');
+    return Uint8List.fromList([9, 9, 9]);
+  }
+}
+
 String _onScreen() => find.byType(Text).evaluate().map((e) => (e.widget as Text).data ?? '').join(' | ');
 
 class FakeUser implements FaceDetector {
@@ -224,13 +234,15 @@ class FakeServer {
 }
 
 class Harness {
-  Harness({this.scene = Scene.follow, Object? cameraError, bool hangingSpeech = false, Duration cameraOpenDelay = Duration.zero, FakeServer? server, Future<FaceDetector?> Function()? detector})
+  Harness({this.scene = Scene.follow, Object? cameraError, bool hangingSpeech = false, Duration cameraOpenDelay = Duration.zero, FakeServer? server, Future<FaceDetector?> Function()? detector, bool stills = false})
     : server = server ?? FakeServer() {
     user = FakeUser(scene);
     faceVerificationDependencies = FlowDependencies(
       frameSource: (cameraOptions) {
         lenses.add(cameraOptions.lens);
-        final camera = FakeCamera(cameraLog, openError: cameraError, openDelay: cameraOpenDelay);
+        final camera = stills && cameraOptions.resolution == FaceCameraResolution.max
+            ? FakeStillCamera(cameraLog)
+            : FakeCamera(cameraLog, openError: cameraError, openDelay: cameraOpenDelay);
         cameras.add(camera);
         return camera;
       },
@@ -238,6 +250,10 @@ class Harness {
       speaker: (enabled, _) => speaker = hangingSpeech ? HangingSpeaker() : FakeSpeaker(enabled),
       encodeJpeg: (frame) async => Uint8List.fromList([1, 2, 3]),
       api: (url, token) => ClientApi(url, token, client: this.server.client()),
+      prepareDocumentPhoto: (photo, {required outlineAspect, previewAspect}) async {
+        prepared.add((photo: photo, outlineAspect: outlineAspect, previewAspect: previewAspect));
+        return (jpeg: Uint8List.fromList([4, 5, 6]), problem: stillProblem);
+      },
     );
   }
 
@@ -247,6 +263,8 @@ class Harness {
   late FakeSpeaker speaker;
   final cameraLog = <String>[];
   final lenses = <FaceCameraLens>[]; // which camera each open asked for
+  final prepared = <({Uint8List photo, double outlineAspect, double? previewAspect})>[]; // full-resolution photos prepared
+  String? stillProblem; // what the quick look at a prepared photo finds
   final cameras = <FakeCamera>[];
   final results = <FaceVerificationResult>[];
   final errors = <FaceVerificationException>[];
@@ -432,6 +450,23 @@ void main() {
       await photograph(tester);
       await advance(tester, const Duration(seconds: 15));
       expect(find.text('Verification complete'), findsOneWidget);
+      expect(h.server.posts.first.$2, ['front', 'back']);
+    });
+
+    testWidgets('a camera that takes full-resolution photos: each side is a photo, cropped to the outline', (tester) async {
+      final h = Harness(server: documentServer(), stills: true)..stillProblem = 'glare';
+      await open(tester, h.view(options: const FaceVerificationOptions(documentKinds: {FaceDocumentKind.idCard})));
+      await advance(tester, const Duration(milliseconds: 300));
+      await tap(tester, 'Take photo');
+      // the quick look's hint, under the photo
+      expect(find.text('There was glare on the document. Tilt it away from the light.'), findsOneWidget);
+      await tap(tester, 'Use this photo');
+      await photograph(tester);
+      await advance(tester, const Duration(seconds: 15));
+
+      expect(find.text('Verification complete'), findsOneWidget);
+      expect(h.cameraLog.where((e) => e == 'photo'), hasLength(2));
+      expect(h.prepared.map((p) => (p.outlineAspect, p.previewAspect)), [(1.586, 9 / 16), (1.586, 9 / 16)]);
       expect(h.server.posts.first.$2, ['front', 'back']);
     });
 

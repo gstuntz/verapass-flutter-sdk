@@ -142,8 +142,9 @@ For sessions that check `document`, the person photographs their ID before the f
 1. **Choose the document**, passport or ID card (a national ID card or a driving licence). Skipped
    when your app allows only one: `FaceVerificationOptions(documentKinds: {FaceDocumentKind.idCard})`.
 2. **Photograph it** with the back camera, inside a document-shaped outline: a passport's photo page,
-   or an ID card's front and then its back. On a device without a back camera, the front camera is
-   used.
+   or an ID card's front and then its back. Each is a full-resolution photo (brought down to at most
+   3200 px), not a video frame, so small print reads well. On a device without a back camera, the
+   front camera is used.
 3. **Confirm or retake** each photo. A quick on-device look flags a blurry photo or glare as a hint;
    the person decides.
 4. **Upload.** Both sides go in one request. If veraPass can't use a photo (`blurry`, `glare`,
