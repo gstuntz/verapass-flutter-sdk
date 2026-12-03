@@ -176,7 +176,11 @@ class _FaceVerificationViewState extends State<FaceVerificationView> with Widget
     return switch (c.phase) {
       FlowPhase.intro => _Intro(controller: c),
       FlowPhase.starting || FlowPhase.submitting => _Busy(text: c.busyText),
-      FlowPhase.capturing || FlowPhase.paused => _Capture(controller: c, showText: widget.options.instructions),
+      FlowPhase.documentChoice => _DocumentChoice(controller: c),
+      FlowPhase.documentCapture => _DocumentCamera(controller: c),
+      FlowPhase.documentReview => _DocumentReview(controller: c),
+      FlowPhase.capturing ||
+      FlowPhase.paused => c.inDocumentStage ? _DocumentCamera(controller: c) : _Capture(controller: c, showText: widget.options.instructions),
       FlowPhase.result => _Outcome(
         success: c.result!.passed,
         title: c.result!.passed ? m.successTitle : m.failureTitle,
@@ -409,6 +413,216 @@ class _Capture extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Which ID document the person will photograph.
+class _DocumentChoice extends StatelessWidget {
+  const _DocumentChoice({required this.controller});
+  final VerificationController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final m = controller.messages;
+    final theme = Theme.of(context);
+    return ListView(
+      padding: const EdgeInsets.only(top: 16, bottom: 16),
+      children: [
+        Semantics(
+          header: true,
+          child: Text(m.documentChooseTitle, style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600)),
+        ),
+        const SizedBox(height: 8),
+        Text(m.documentChooseBody, style: theme.textTheme.bodyLarge?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+        const SizedBox(height: 24),
+        for (final kind in controller.options.documentKinds) ...[
+          OutlinedButton.icon(
+            onPressed: () => controller.chooseDocument(kind),
+            icon: Icon(kind == FaceDocumentKind.passport ? Icons.menu_book_outlined : Icons.badge_outlined),
+            label: Text(kind == FaceDocumentKind.passport ? m.documentPassport : m.documentIdCard),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size.fromHeight(64),
+              alignment: Alignment.centerLeft,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+        const SizedBox(height: 12),
+        _SecondaryButton(label: m.cancel, onPressed: controller.close),
+      ],
+    );
+  }
+}
+
+/// The back camera with the document's outline, and the shutter.
+class _DocumentCamera extends StatelessWidget {
+  const _DocumentCamera({required this.controller});
+  final VerificationController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final m = c.messages;
+    final theme = Theme.of(context);
+    final source = c.frameSource;
+    final paused = c.phase == FlowPhase.paused;
+    final problem = c.documentProblem;
+    final hint = paused ? m.paused : (problem ?? (c.documentSide == DocumentSide.back ? m.documentBackHint : m.documentHint));
+    return Column(
+      children: [
+        const SizedBox(height: 8),
+        Semantics(
+          header: true,
+          child: Text(
+            c.documentTitle,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Expanded(
+          child: Center(
+            child: AspectRatio(
+              aspectRatio: 3 / 4,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(20),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    const ColoredBox(color: Color(0xFF0B0D12)),
+                    if (source != null && !paused)
+                      Semantics(
+                        label: m.cameraLabel,
+                        child: ExcludeSemantics(child: _CoverPreview(source: source)),
+                      ),
+                    CustomPaint(
+                      painter: _CardOverlay(aspect: c.documentAspect, mask: theme.colorScheme.surface.withValues(alpha: 0.72)),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Semantics(
+          liveRegion: true,
+          child: SizedBox(
+            height: 64,
+            child: Center(
+              child: Text(
+                hint,
+                textAlign: TextAlign.center,
+                maxLines: 3,
+                style: theme.textTheme.bodyLarge?.copyWith(color: problem != null && !paused ? theme.colorScheme.error : null),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton.icon(
+            onPressed: paused ? null : c.takeDocumentPhoto,
+            icon: const Icon(Icons.photo_camera_outlined),
+            label: Text(m.documentTake),
+            style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(52),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        _SecondaryButton(label: m.cancel, onPressed: c.close),
+        const SizedBox(height: 8),
+      ],
+    );
+  }
+}
+
+/// The document photo just taken: use it, or take it again.
+class _DocumentReview extends StatelessWidget {
+  const _DocumentReview({required this.controller});
+  final VerificationController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final m = c.messages;
+    final theme = Theme.of(context);
+    final photo = c.documentPhoto;
+    final hint = c.documentPhotoHint;
+    return Column(
+      children: [
+        const SizedBox(height: 8),
+        Semantics(
+          header: true,
+          child: Text(
+            c.documentTitle,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Expanded(
+          child: Center(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: photo == null
+                  ? const SizedBox.shrink()
+                  : Image.memory(
+                      photo,
+                      fit: BoxFit.contain,
+                      gaplessPlayback: true,
+                      semanticLabel: c.documentTitle,
+                      // a photo that can't be shown is still sent: the server judges it
+                      errorBuilder: (context, error, stack) => Icon(Icons.image_not_supported_outlined, size: 48, color: theme.colorScheme.onSurfaceVariant),
+                    ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            hint ?? m.documentCheckPhoto,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodyLarge?.copyWith(color: hint != null ? theme.colorScheme.error : theme.colorScheme.onSurfaceVariant),
+          ),
+        ),
+        const SizedBox(height: 16),
+        _PrimaryButton(label: m.documentUse, onPressed: c.useDocumentPhoto, autofocus: true),
+        const SizedBox(height: 8),
+        _SecondaryButton(label: m.documentRetake, onPressed: c.retakeDocumentPhoto),
+        const SizedBox(height: 8),
+      ],
+    );
+  }
+}
+
+/// A dimmed frame with a document-shaped window: an ID-1 card, or a passport's photo page.
+class _CardOverlay extends CustomPainter {
+  _CardOverlay({required this.aspect, required this.mask});
+  final double aspect;
+  final Color mask;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final width = size.width * 0.88;
+    final card = RRect.fromRectAndRadius(Rect.fromCenter(center: size.center(Offset.zero), width: width, height: width / aspect), const Radius.circular(14));
+    canvas.drawPath(Path.combine(PathOperation.difference, Path()..addRect(Offset.zero & size), Path()..addRRect(card)), Paint()..color = mask);
+    canvas.drawRRect(
+      card,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3
+        ..color = Colors.white.withValues(alpha: 0.9),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_CardOverlay old) => old.aspect != aspect || old.mask != mask;
 }
 
 /// The camera preview filling its box (cropping, never stretching).

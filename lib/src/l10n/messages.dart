@@ -32,6 +32,21 @@ class FaceVerificationMessages {
     required this.speechLocale,
     this.timeLimit = _timeLimitEn,
     this.timeLeft = _timeLeftEn,
+    this.documentChooseTitle = 'Which document will you use?',
+    this.documentChooseBody = "Have it with you. You'll take a photo of it, then of your face.",
+    this.documentPassport = 'Passport',
+    this.documentIdCard = "National ID card or driver's licence",
+    this.documentPassportTitle = 'Photo page of your passport',
+    this.documentFrontTitle = 'Front of your ID',
+    this.documentBackTitle = 'Back of your ID',
+    this.documentHint = 'Lay it flat in good light, fill the outline, and avoid glare.',
+    this.documentBackHint = 'Now the back. Fill the outline, hold still, and avoid glare.',
+    this.documentTake = 'Take photo',
+    this.documentUse = 'Use this photo',
+    this.documentRetake = 'Retake',
+    this.documentCheckPhoto = 'Is all the text sharp and readable, with no glare?',
+    this.documentChecking = 'Checking your document…',
+    this.documentProblems = _documentProblemsEn,
   });
 
   final String title;
@@ -67,6 +82,40 @@ class FaceVerificationMessages {
   /// Countdown in the last 2 minutes, e.g. "Time left: 1:45".
   final String Function(String clock) timeLeft;
 
+  /// Choosing the document (sessions that check [FaceCheck.document]).
+  final String documentChooseTitle;
+  final String documentChooseBody;
+  final String documentPassport;
+  final String documentIdCard;
+
+  /// Titles of the document photos.
+  final String documentPassportTitle;
+  final String documentFrontTitle;
+  final String documentBackTitle;
+
+  /// Under the document camera: how to take the photo.
+  final String documentHint;
+  final String documentBackHint;
+  final String documentTake;
+  final String documentUse;
+  final String documentRetake;
+
+  /// Under the photo taken, before it is used.
+  final String documentCheckPhoto;
+  final String documentChecking;
+
+  /// Why a document photo should be retaken, by the server's code (`blurry`, `glare`,
+  /// `too_small`, `unreadable`, `no_portrait`); `unreadable` is used for any other code.
+  final Map<String, String> documentProblems;
+
+  static const _documentProblemsEn = {
+    'blurry': 'That photo was blurry. Hold still and retake it.',
+    'glare': 'There was glare on the document. Tilt it away from the light.',
+    'too_small': 'The document was too small. Move closer so it fills the outline.',
+    'unreadable': "We couldn't read that document. Photograph the whole document, flat and in good light.",
+    'no_portrait': "We couldn't find your photo on it. Photograph the side with your photo.",
+  };
+
   static String _timeLimitEn(int m) => 'You have $m minute${m == 1 ? '' : 's'} to finish.';
   static String _timeLeftEn(String clock) => 'Time left: $clock';
 
@@ -92,6 +141,17 @@ class FaceVerificationMessages {
     Map<FaceVerificationErrorCode, String>? errors,
     String Function(int minutes)? timeLimit,
     String Function(String clock)? timeLeft,
+    String? documentChooseTitle,
+    String? documentChooseBody,
+    String? documentPassport,
+    String? documentIdCard,
+    String? documentPassportTitle,
+    String? documentFrontTitle,
+    String? documentBackTitle,
+    String? documentHint,
+    String? documentBackHint,
+    String? documentCheckPhoto,
+    Map<String, String>? documentProblems,
   }) => FaceVerificationMessages(
     title: title ?? this.title,
     introBody: introBody ?? this.introBody,
@@ -119,6 +179,21 @@ class FaceVerificationMessages {
     speechLocale: speechLocale,
     timeLimit: timeLimit ?? this.timeLimit,
     timeLeft: timeLeft ?? this.timeLeft,
+    documentChooseTitle: documentChooseTitle ?? this.documentChooseTitle,
+    documentChooseBody: documentChooseBody ?? this.documentChooseBody,
+    documentPassport: documentPassport ?? this.documentPassport,
+    documentIdCard: documentIdCard ?? this.documentIdCard,
+    documentPassportTitle: documentPassportTitle ?? this.documentPassportTitle,
+    documentFrontTitle: documentFrontTitle ?? this.documentFrontTitle,
+    documentBackTitle: documentBackTitle ?? this.documentBackTitle,
+    documentHint: documentHint ?? this.documentHint,
+    documentBackHint: documentBackHint ?? this.documentBackHint,
+    documentTake: documentTake,
+    documentUse: documentUse,
+    documentRetake: documentRetake,
+    documentCheckPhoto: documentCheckPhoto ?? this.documentCheckPhoto,
+    documentChecking: documentChecking,
+    documentProblems: {...this.documentProblems, ...?documentProblems},
   );
 
   static final en = FaceVerificationMessages(
@@ -163,6 +238,7 @@ class FaceVerificationMessages {
       FaceFailureCode.livenessFailed: "We couldn't confirm a live person was present.",
       FaceFailureCode.notMatched: "Your face didn't match our records.",
       FaceFailureCode.referenceUnusable: "We couldn't use the photo on file. Please contact support.",
+      FaceFailureCode.documentRejected: "We couldn't accept this document. It may be expired or unreadable.",
       FaceFailureCode.expired: 'This verification has expired.',
       FaceFailureCode.serviceUnavailable: 'The service is temporarily unavailable. Please try again later.',
       FaceFailureCode.failed: 'Something went wrong. Please try again.',
@@ -226,6 +302,7 @@ class FaceVerificationMessages {
       FaceFailureCode.wrongPose: 'El giro de cabeza no fue claro. Gira un poco más cuando se te pida.',
       FaceFailureCode.livenessFailed: 'No pudimos confirmar que hubiera una persona presente.',
       FaceFailureCode.notMatched: 'Tu cara no coincide con nuestros registros.',
+      FaceFailureCode.documentRejected: 'No pudimos aceptar este documento. Puede estar vencido o ser ilegible.',
       FaceFailureCode.expired: 'Esta verificación ha caducado.',
       FaceFailureCode.failed: 'Algo salió mal. Inténtalo de nuevo.',
     },
@@ -243,6 +320,27 @@ class FaceVerificationMessages {
     speechLocale: 'es-ES',
     timeLimit: (m) => 'Tienes $m minuto${m == 1 ? '' : 's'} para terminar.',
     timeLeft: (clock) => 'Tiempo restante: $clock',
+    documentChooseTitle: '¿Qué documento usarás?',
+    documentChooseBody: 'Tenlo a mano. Tomarás una foto del documento y luego de tu cara.',
+    documentPassport: 'Pasaporte',
+    documentIdCard: 'Documento de identidad o licencia de conducir',
+    documentPassportTitle: 'Página de la foto de tu pasaporte',
+    documentFrontTitle: 'Frente de tu documento',
+    documentBackTitle: 'Reverso de tu documento',
+    documentHint: 'Colócalo plano con buena luz, llena el recuadro y evita reflejos.',
+    documentBackHint: 'Ahora el reverso. Llena el recuadro, no te muevas y evita reflejos.',
+    documentTake: 'Tomar foto',
+    documentUse: 'Usar esta foto',
+    documentRetake: 'Repetir',
+    documentCheckPhoto: '¿Se lee todo el texto con nitidez y sin reflejos?',
+    documentChecking: 'Revisando tu documento…',
+    documentProblems: const {
+      'blurry': 'La foto salió borrosa. Mantente quieto y repítela.',
+      'glare': 'Había reflejos en el documento. Inclínalo para alejarlo de la luz.',
+      'too_small': 'El documento se veía pequeño. Acércate para que llene el recuadro.',
+      'unreadable': 'No pudimos leer el documento. Fotografíalo completo, plano y con buena luz.',
+      'no_portrait': 'No encontramos tu foto. Fotografía el lado que tiene tu foto.',
+    },
   );
 
   static final fr = FaceVerificationMessages(
@@ -282,6 +380,7 @@ class FaceVerificationMessages {
       FaceFailureCode.wrongPose: "Le mouvement de tête n'était pas net. Tournez un peu plus lorsque c'est demandé.",
       FaceFailureCode.livenessFailed: "Nous n'avons pas pu confirmer la présence d'une personne.",
       FaceFailureCode.notMatched: 'Votre visage ne correspond pas à nos données.',
+      FaceFailureCode.documentRejected: "Nous n'avons pas pu accepter ce document. Il est peut-être expiré ou illisible.",
       FaceFailureCode.expired: 'Cette vérification a expiré.',
       FaceFailureCode.failed: "Une erreur s'est produite. Veuillez réessayer.",
     },
@@ -299,5 +398,26 @@ class FaceVerificationMessages {
     speechLocale: 'fr-FR',
     timeLimit: (m) => 'Vous avez $m minute${m > 1 ? 's' : ''} pour terminer.',
     timeLeft: (clock) => 'Temps restant : $clock',
+    documentChooseTitle: 'Quel document allez-vous utiliser ?',
+    documentChooseBody: 'Gardez-le à portée de main. Vous le prendrez en photo, puis votre visage.',
+    documentPassport: 'Passeport',
+    documentIdCard: "Carte d'identité ou permis de conduire",
+    documentPassportTitle: 'Page photo de votre passeport',
+    documentFrontTitle: 'Recto de votre document',
+    documentBackTitle: 'Verso de votre document',
+    documentHint: 'Posez-le à plat sous une bonne lumière, remplissez le cadre et évitez les reflets.',
+    documentBackHint: 'Maintenant le verso. Remplissez le cadre, ne bougez pas et évitez les reflets.',
+    documentTake: 'Prendre la photo',
+    documentUse: 'Utiliser cette photo',
+    documentRetake: 'Reprendre',
+    documentCheckPhoto: 'Le texte est-il net et lisible, sans reflet ?',
+    documentChecking: 'Vérification de votre document…',
+    documentProblems: const {
+      'blurry': 'La photo est floue. Ne bougez pas et reprenez-la.',
+      'glare': 'Il y avait un reflet sur le document. Inclinez-le loin de la lumière.',
+      'too_small': 'Le document était trop petit. Rapprochez-vous pour remplir le cadre.',
+      'unreadable': "Nous n'avons pas pu lire ce document. Photographiez-le en entier, à plat et bien éclairé.",
+      'no_portrait': "Nous n'avons pas trouvé votre photo. Photographiez le côté avec votre photo.",
+    },
   );
 }

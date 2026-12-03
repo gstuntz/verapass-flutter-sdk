@@ -16,6 +16,7 @@ class ClientSession {
     required this.status,
     required this.challenge,
     required this.referenceReady,
+    this.documentReady = false,
     this.checks = const {FaceCheck.liveness, FaceCheck.faceMatch},
     this.failureCode,
     this.failureFrame,
@@ -30,6 +31,7 @@ class ClientSession {
     challenge: (json['challenge'] as List<Object?>?)?.cast<String>() ?? const [],
     checks: _parseChecks(json),
     referenceReady: json['reference_ready'] as bool? ?? false,
+    documentReady: json['document_ready'] as bool? ?? false,
     failureCode: FaceFailureCode.parse(json['failure_code'] as String?),
     failureFrame: json['failure_frame'] as int?,
     recordVideo: json['record_video'] as bool? ?? false,
@@ -49,10 +51,14 @@ class ClientSession {
   final Set<FaceCheck> checks;
   final bool referenceReady;
 
+  /// The ID document has been read (sessions that check [FaceCheck.document]).
+  final bool documentReady;
+
   /// Record a short clip of the liveness step and send it with the frames (the project
   /// keeps media for review). Never affects the result.
   final bool recordVideo;
 
+  bool get checksDocument => checks.contains(FaceCheck.document);
   bool get checksLiveness => checks.contains(FaceCheck.liveness);
   bool get checksFaceMatch => checks.contains(FaceCheck.faceMatch);
 
@@ -63,6 +69,7 @@ class ClientSession {
     final challenge = json['challenge'] as List<Object?>?;
     return challenge != null && challenge.isNotEmpty ? const {FaceCheck.liveness, FaceCheck.faceMatch} : const {FaceCheck.faceMatch};
   }
+
   final FaceFailureCode? failureCode;
   final int? failureFrame;
 
@@ -82,7 +89,7 @@ bool isClientToken(String token) => clientTokenPrefixes.any(token.startsWith);
 
 /// Keep in step with pubspec.yaml. Sent with each verify so the server can record which SDK
 /// (and platform) completed the session.
-const sdkVersion = '0.4.4';
+const sdkVersion = '0.5.0';
 
 String clientLabel() {
   final os = Platform.isIOS ? 'ios' : Platform.isAndroid ? 'android' : null;
@@ -116,6 +123,17 @@ class ClientApi {
       request.files.add(http.MultipartFile.fromBytes(field, photo, filename: '$field-$i.jpg'));
     }
     if (video != null) request.files.add(http.MultipartFile.fromBytes('video', video, filename: 'liveness.mp4'));
+    request.fields['client'] = clientLabel();
+    return _send(request);
+  }
+
+  /// Uploads photos of the ID document: the [front] (a passport's photo page) and, for ID
+  /// cards, the [back]. An unusable photo is refused with [documentProblemCode] (retake it);
+  /// what was read stays on the server.
+  Future<ClientSession> uploadDocument(Uint8List front, {Uint8List? back}) {
+    final request = http.MultipartRequest('POST', _base.replace(path: '${_base.path}/document'))
+      ..files.add(http.MultipartFile.fromBytes('front', front, filename: 'front.jpg'));
+    if (back != null) request.files.add(http.MultipartFile.fromBytes('back', back, filename: 'back.jpg'));
     request.fields['client'] = clientLabel();
     return _send(request);
   }
@@ -189,6 +207,15 @@ class ClientApi {
       unawaited(Future.wait(List.of(_reports)).whenComplete(_client.close));
     }
   }
+}
+
+/// Why the server refused a document photo (`blurry`, `glare`, `too_small`, `unreadable`,
+/// `no_portrait`): it answers 422 `document:<code>`, and the photo should be retaken. Null
+/// for any other failure.
+String? documentProblemCode(FaceVerificationException e) {
+  if (e.code != FaceVerificationErrorCode.requestRejected || !e.message.startsWith('document:')) return null;
+  final code = e.message.substring('document:'.length).trim();
+  return RegExp(r'^[a-z_]{1,40}$').hasMatch(code) ? code : null;
 }
 
 FaceVerificationException httpError(int status, String detail) {

@@ -1,18 +1,25 @@
 /// What a session verifies, chosen by your server when it creates the session (within what
 /// its API key allows).
 enum FaceCheck {
+  /// Photograph and check an ID document (a passport, or an ID card front and back). Its
+  /// photo becomes the reference for [faceMatch].
+  document,
+
   /// Head-turn challenge and anti-spoofing on the captured photos.
   liveness,
 
-  /// Compare the captured face with the reference photo your server uploaded.
+  /// Compare the captured face with the reference photo: the one your server uploaded, or
+  /// the ID document's photo when the session also checks [document].
   faceMatch;
 
   String get wireName => switch (this) {
+    document => 'document',
     liveness => 'liveness',
     faceMatch => 'face_match',
   };
 
   static FaceCheck? parse(String value) => switch (value) {
+    'document' => document,
     'liveness' => liveness,
     'face_match' => faceMatch,
     _ => null,
@@ -60,6 +67,9 @@ enum FaceFailureCode {
   livenessFailed,
   notMatched,
   referenceUnusable,
+
+  /// The ID document was refused (for example expired, unreadable, or tampered with).
+  documentRejected,
   expired,
   serviceUnavailable,
   failed;
@@ -77,6 +87,7 @@ enum FaceFailureCode {
     'liveness_failed' => livenessFailed,
     'not_matched' => notMatched,
     'reference_unusable' => referenceUnusable,
+    'document_rejected' => documentRejected,
     'expired' => expired,
     'service_unavailable' => serviceUnavailable,
     _ => failed,

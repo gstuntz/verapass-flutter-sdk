@@ -144,3 +144,42 @@ class Letterbox {
 
 /// Top-level so it can run in a background isolate (`compute(encodeFrameJpeg, frame)`).
 Uint8List encodeFrameJpeg(CameraFrame frame) => frame.toJpeg();
+
+/// What a quick look at a document photo finds wrong, before it is sent: shown as a hint
+/// (the server has the final say and asks for a retake when it can't use the photo).
+enum DocumentPhotoProblem { blurry, glare }
+
+/// Sharpness and glare of the middle of a document photo, from a grid of samples (fast:
+/// a few thousand pixels, on the UI thread). Blurry: hardly any sharp edges, where printed
+/// text has many. Glare: a large share of the middle washed out to white.
+DocumentPhotoProblem? documentPhotoProblem(CameraFrame frame) {
+  final w = frame.uprightWidth, h = frame.uprightHeight;
+  if (w < 8 || h < 8) return null;
+  const grid = 48;
+  final edges = <int>[];
+  var white = 0;
+  int luma(int u, int v) {
+    final (x, y) = frame._sourceOf(u.clamp(0, w - 1), v.clamp(0, h - 1));
+    final (r, g, b) = frame._rgbAt(x, y);
+    return (r * 299 + g * 587 + b * 114) ~/ 1000;
+  }
+
+  // The middle 80%, where the document is.
+  for (var gy = 0; gy < grid; gy++) {
+    for (var gx = 0; gx < grid; gx++) {
+      final u = w ~/ 10 + (gx * 2 + 1) * (w * 8 ~/ 10) ~/ (grid * 2);
+      final v = h ~/ 10 + (gy * 2 + 1) * (h * 8 ~/ 10) ~/ (grid * 2);
+      final c = luma(u, v);
+      if (c >= 250) white++;
+      edges.add((luma(u + 1, v) - c).abs() + (luma(u, v + 1) - c).abs());
+    }
+  }
+  if (white > grid * grid * 0.15) return DocumentPhotoProblem.glare;
+  edges.sort();
+  // The sharpest tenth: text and the card's edges. Under this, nothing in the photo is sharp.
+  final sharp = edges[(edges.length * 0.9).floor()];
+  return sharp < _blurryEdge ? DocumentPhotoProblem.blurry : null;
+}
+
+/// Luminance difference between neighbouring pixels that counts as a sharp edge.
+const _blurryEdge = 6;

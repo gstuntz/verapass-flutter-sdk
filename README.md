@@ -1,7 +1,8 @@
 # veraPass (Flutter)
 
-Face verification for Flutter apps on iOS and Android: camera, on-device guidance, the head-turn
-liveness check, spoken instructions, and the result. It uses the same API and flow as the web SDK.
+Identity verification for Flutter apps on iOS and Android: ID document capture (passport, or an
+ID card front and back), camera, on-device guidance, the head-turn liveness check, spoken
+instructions, and the result. It uses the same API and flow as the web SDK.
 
 ## Get an API key
 
@@ -21,10 +22,11 @@ your app    ──────────► FaceVerification.start(clientToken
 your server ──API key──► GET /api/v1/sessions/{id}                       the result you act on
 ```
 
-## Checks: liveness, face match, or both
+## Checks: ID document, liveness, face match
 
-Each session verifies `liveness` (head-turn challenge and anti-spoofing), `face_match`
-(compare with the reference photo your server uploaded), or both. Your server picks them when
+Each session verifies `document` (photograph and check an ID; its photo becomes the reference),
+`liveness` (head-turn challenge and anti-spoofing), `face_match` (compare with the reference
+photo), or a combination. Your server picks them when
 it creates the session (`{"checks": ["liveness"]}`), within what its API key allows (set per
 key in the dashboard). Omit `checks` to run every check the key allows. The SDK follows the
 session:
@@ -34,6 +36,9 @@ session:
 | `liveness` + `face_match` | Look at the camera, then turn their head as asked | Yes |
 | `liveness` | Look at the camera, then turn their head as asked | No |
 | `face_match` | One photo looking at the camera | Yes |
+| `document` + `liveness` + `face_match` | Photograph their ID, then look at the camera and turn their head | No: the ID's photo is the reference |
+| `document` + `face_match` | Photograph their ID, then one photo looking at the camera | No: the ID's photo is the reference |
+| `document` | Photograph their ID | No |
 
 The app can't change a session's checks. To make sure it never runs a session weaker than you
 expect, set `FaceVerificationOptions(checks: {FaceCheck.liveness, FaceCheck.faceMatch})`: a
@@ -120,7 +125,8 @@ Use `clientToken: 'vpct_…'` for a single session (no retry after a result), or
 | `voice` | `false` | Spoken instructions with the device's own text-to-speech (no network voice service). |
 | `instructions` | `true` | Intro screen and on-screen hints. When off, screen readers still announce the hints. |
 | `timeLimit` | `true` | Tell the person how long they have ("You have 9 minutes to finish.") and show a countdown in the last 2 minutes. Either way, an expired session is refused before capture starts and the attempt ends when time runs out. |
-| `checks` | session's | Checks your app expects (`FaceCheck.liveness`, `FaceCheck.faceMatch`). What's captured follows the session; a session missing one fails with `checksMismatch`. |
+| `documentKinds` | passport and ID card | `FaceDocumentKind`s the person may use for a `document` check. With one, the choice screen is skipped. |
+| `checks` | session's | Checks your app expects (`FaceCheck.document`, `FaceCheck.liveness`, `FaceCheck.faceMatch`). What's captured follows the session; a session missing one fails with `checksMismatch`. |
 | `liveness` | `true` | Deprecated: the session's checks decide. `false` is ignored with a debug warning. |
 | `language` | `'en'` | `en`, `es`, or `fr` (regional tags like `es-MX` work); others fall back to English. |
 | `messages` | | Your own text, replacing the built-in language. |
@@ -128,6 +134,27 @@ Use `clientToken: 'vpct_…'` for a single session (no retry after a result), or
 | `camera` | front, 720p | `FaceCameraOptions(lens: front \| back, resolution: medium \| high \| veryHigh)`. |
 | `stepTimeout` | 30 s | Time per step before the user is offered a retry. |
 | `debugReports` | | Deprecated, no effect: error reports always carry the full details (see **Error reports**). |
+
+## ID document
+
+For sessions that check `document`, the person photographs their ID before the face steps:
+
+1. **Choose the document**, passport or ID card (a national ID card or a driving licence). Skipped
+   when your app allows only one: `FaceVerificationOptions(documentKinds: {FaceDocumentKind.idCard})`.
+2. **Photograph it** with the back camera, inside a document-shaped outline: a passport's photo page,
+   or an ID card's front and then its back. On a device without a back camera, the front camera is
+   used.
+3. **Confirm or retake** each photo. A quick on-device look flags a blurry photo or glare as a hint;
+   the person decides.
+4. **Upload.** Both sides go in one request. If veraPass can't use a photo (`blurry`, `glare`,
+   `too_small`, `unreadable`, `no_portrait`), the person retakes it with the reason, and the SDK
+   reports `document_retake` with that code. A refused document (for example expired or
+   tampered with) ends the session with `FaceFailureCode.documentRejected`.
+
+What was read from the document never reaches the app: your server reads it with its API key
+(`GET /api/v1/sessions/{id}`). Going to the background during the document camera releases it; the
+document chosen is kept and its photos are taken again. A session whose document was already read
+(a retry after a lost answer) goes straight to the face steps.
 
 ## Liveness video (optional)
 

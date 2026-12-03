@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:verapass/src/detection/blaze_face_decoder.dart';
+import 'package:verapass/src/api/client_api.dart';
 import 'package:verapass/src/detection/frame.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
@@ -19,6 +20,7 @@ import 'package:image/image.dart' as img;
 }
 
 void main() {
+  documentPhotoTests();
   group('BlazeFace decoder', () {
     final decoder = BlazeFaceDecoder();
 
@@ -118,5 +120,49 @@ void main() {
     expect(bgra(0).meanBrightness(), 0);
     expect(bgra(255).meanBrightness(), 255);
     expect(bgra(128).meanBrightness(), 128);
+  });
+}
+
+CameraFrame _gray(int size, int Function(int x, int y) value) {
+  final bytes = Uint8List(size * size * 3);
+  for (var y = 0; y < size; y++) {
+    for (var x = 0; x < size; x++) {
+      final v = value(x, y);
+      bytes.setAll((y * size + x) * 3, [v, v, v]);
+    }
+  }
+  return CameraFrame(
+    width: size,
+    height: size,
+    format: FrameFormat.rgb888,
+    planes: [FramePlane(bytes, bytesPerRow: size * 3, bytesPerPixel: 3)],
+  );
+}
+
+void documentPhotoTests() {
+  group('document photo check', () {
+    test('sharp print passes', () {
+      // black text strokes on white paper: hard edges everywhere
+      expect(documentPhotoProblem(_gray(400, (x, y) => (x ~/ 3 + y ~/ 3).isEven ? 30 : 220)), isNull);
+    });
+    test('no sharp edges anywhere is blurry', () {
+      expect(documentPhotoProblem(_gray(400, (x, y) => 100 + x ~/ 8)), DocumentPhotoProblem.blurry);
+    });
+    test('a washed-out middle is glare', () {
+      expect(documentPhotoProblem(_gray(400, (x, y) => (x > 100 && x < 300) ? 255 : ((x ~/ 3).isEven ? 30 : 220))), DocumentPhotoProblem.glare);
+    });
+    test('a frame too small to judge gives no hint', () {
+      expect(documentPhotoProblem(_gray(4, (x, y) => 0)), isNull);
+    });
+  });
+
+  group('server retake reasons', () {
+    test('422 document:<code> is a retake reason; anything else is not', () {
+      expect(documentProblemCode(httpError(422, 'document:blurry')), 'blurry');
+      expect(documentProblemCode(httpError(422, 'document:no_portrait')), 'no_portrait');
+      expect(documentProblemCode(httpError(422, 'No document: upload the ID document before verifying')), isNull);
+      expect(documentProblemCode(httpError(409, 'document:blurry')), isNull);
+      expect(documentProblemCode(httpError(422, 'document:<script>')), isNull);
+    });
   });
 }

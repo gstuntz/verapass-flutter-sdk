@@ -10,6 +10,11 @@ enum FaceCameraLens { front, back }
 /// Capture resolution: [high] (720p) is a good balance of detail and speed on phones.
 enum FaceCameraResolution { medium, high, veryHigh }
 
+/// Which ID document the person photographs, for sessions that check
+/// [FaceCheck.document]: a [passport] (its photo page) or an [idCard] (front and back: a
+/// national ID card or a driving licence).
+enum FaceDocumentKind { passport, idCard }
+
 class FaceCameraOptions {
   const FaceCameraOptions({this.lens = FaceCameraLens.front, this.resolution = FaceCameraResolution.high});
   final FaceCameraLens lens;
@@ -40,6 +45,7 @@ class FaceVerificationOptions {
     this.theme = const FaceVerificationTheme(),
     this.camera = const FaceCameraOptions(),
     this.stepTimeout = const Duration(seconds: 30),
+    this.documentKinds = const {FaceDocumentKind.passport, FaceDocumentKind.idCard},
     @Deprecated('Error reports always carry the full details; this has no effect') this.debugReports = false,
   });
 
@@ -76,6 +82,11 @@ class FaceVerificationOptions {
 
   /// Time allowed for each step before the user is offered a retry.
   final Duration stepTimeout;
+
+  /// The ID documents the person may use, for sessions that check [FaceCheck.document].
+  /// With more than one, they choose; with one, that choice is skipped (for example
+  /// `{FaceDocumentKind.idCard}` for a national ID card only). Must not be empty.
+  final Set<FaceDocumentKind> documentKinds;
 
   /// Deprecated and ignored: error reports always carry the full details (see the README's
   /// "Error reports").

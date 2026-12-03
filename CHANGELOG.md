@@ -1,3 +1,9 @@
+## 0.5.0
+
+* **ID document capture.** Sessions that check `document` now work: the person chooses a passport or an ID card, photographs it with the back camera inside a document outline (a passport's photo page, or an ID card's front and back), and confirms or retakes each photo before it is sent. A quick on-device check flags blur and glare as a hint. If veraPass can't use a photo (`blurry`, `glare`, `too_small`, `unreadable`, `no_portrait`), the person retakes it with the reason (reported as `document_retake`). The document's photo is the reference for face match. Before 0.5.0 the SDK ignored the `document` check and refused such sessions with `referenceMissing`.
+* New: `FaceCheck.document`, `FaceFailureCode.documentRejected`, `FaceDocumentKind`, and `FaceVerificationOptions.documentKinds` (default passport and ID card; with one kind the choice screen is skipped).
+* New messages for the document screens (English, Spanish, French), with English defaults, so custom message sets keep compiling; `copyWith` takes the document texts.
+
 ## 0.4.4
 
 * Docs, iOS: TestFlight and App Store builds need **Strip Style: Non-Global Symbols** on the Runner target. Archiving strips all symbols by default, so on-device face detection can't load on any device (TensorFlow Lite is looked up by symbol name); builds run from Xcode aren't affected. See the README's iOS setup.

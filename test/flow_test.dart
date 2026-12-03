@@ -171,6 +171,10 @@ class FakeServer {
   String? reportedClient; // what the SDK reported about itself
   final tokensSeen = <String>[];
   final reports = <Map<String, Object?>>[]; // error reports (POST .../events)
+  bool documentReady = false;
+  final documentErrors = <String>[]; // the next document uploads answer 422 document:<code>, in order
+  String? documentStatus; // the session's status after the document (e.g. a document-only session)
+  String? documentFailure;
 
   /// The reports without their `debug` details, to compare the labels exactly.
   List<Map<String, Object?>> get labels => [for (final r in reports) Map.of(r)..remove('debug')];
@@ -183,7 +187,8 @@ class FakeServer {
     'expires_at': null,
     'expires_in': ?expiresIn,
     'completed_at': null,
-    'reference_ready': referenceReady,
+    'reference_ready': referenceReady || documentReady,
+    'document_ready': documentReady,
     'failure_code': failureCode,
     'failure_frame': null,
     'record_video': recordVideo,
@@ -202,6 +207,15 @@ class FakeServer {
       final fields = RegExp(r'name="(\w+)"').allMatches(body).map((m) => m.group(1)!).where((f) => f != 'client').toList();
       reportedClient = RegExp(r'name="client"\r\n\r\n([^\r]*)').firstMatch(body)?.group(1);
       posts.add((token, fields));
+      if (request.url.path.endsWith('/document')) {
+        if (documentErrors.isNotEmpty) return http.Response('{"detail":"document:${documentErrors.removeAt(0)}"}', 422);
+        documentReady = true;
+        if (documentStatus != null) {
+          status = documentStatus!;
+          failureCode = documentFailure;
+        }
+        return http.Response(jsonEncode(_session()), 200);
+      }
       if (verifyError != null) return http.Response('{"detail":"boom"}', verifyError!);
       status = verifyStatus;
     }
@@ -214,7 +228,8 @@ class Harness {
     : server = server ?? FakeServer() {
     user = FakeUser(scene);
     faceVerificationDependencies = FlowDependencies(
-      frameSource: (_) {
+      frameSource: (cameraOptions) {
+        lenses.add(cameraOptions.lens);
         final camera = FakeCamera(cameraLog, openError: cameraError, openDelay: cameraOpenDelay);
         cameras.add(camera);
         return camera;
@@ -231,6 +246,7 @@ class Harness {
   late final FakeUser user;
   late FakeSpeaker speaker;
   final cameraLog = <String>[];
+  final lenses = <FaceCameraLens>[]; // which camera each open asked for
   final cameras = <FakeCamera>[];
   final results = <FaceVerificationResult>[];
   final errors = <FaceVerificationException>[];
@@ -275,6 +291,171 @@ Future<void> advance(WidgetTester tester, Duration total) async {
 void main() {
   tearDown(() => faceVerificationDependencies = null);
 
+  group('ID document', () {
+    const documentChecks = ['document', 'liveness', 'face_match'];
+    FakeServer documentServer({List<String> checks = documentChecks}) =>
+        FakeServer(checks: checks, referenceReady: false, challenge: checks.contains('liveness') ? const ['turn_left', 'turn_right'] : const []);
+
+    Future<void> tap(WidgetTester tester, String text) async {
+      await tester.tap(find.text(text));
+      await advance(tester, const Duration(milliseconds: 300));
+    }
+
+    /// Shutter, then "Use this photo".
+    Future<void> photograph(WidgetTester tester) async {
+      await tap(tester, 'Take photo');
+      await tap(tester, 'Use this photo');
+    }
+
+    testWidgets('passport: choose it, photograph the photo page with the back camera, then the face', (tester) async {
+      final h = Harness(server: documentServer());
+      await open(tester, h.view());
+      await advance(tester, const Duration(milliseconds: 300));
+
+      expect(find.text('Which document will you use?'), findsOneWidget);
+      await tap(tester, 'Passport');
+      expect(find.text('Photo page of your passport'), findsOneWidget);
+      await tap(tester, 'Take photo');
+      expect(find.text('Is all the text sharp and readable, with no glare?'), findsOneWidget);
+      await tap(tester, 'Use this photo');
+      await advance(tester, const Duration(seconds: 15));
+
+      expect(find.text('Verification complete'), findsOneWidget);
+      expect(h.server.posts.map((p) => p.$2), [
+        ['front'],
+        ['frames', 'frames', 'frames'],
+      ]);
+      // the face camera opened while the session loaded, the back camera for the document, then the face
+      expect(h.lenses, [FaceCameraLens.front, FaceCameraLens.back, FaceCameraLens.front]);
+      expect(h.cameras.every((c) => c.closed), isTrue);
+      expect(h.results.single.checks, {FaceCheck.document, FaceCheck.liveness, FaceCheck.faceMatch});
+    });
+
+    testWidgets('ID card only: no choice, front then back, sent together', (tester) async {
+      final h = Harness(server: documentServer());
+      await open(tester, h.view(options: const FaceVerificationOptions(documentKinds: {FaceDocumentKind.idCard})));
+      await advance(tester, const Duration(milliseconds: 300));
+
+      expect(find.text('Which document will you use?'), findsNothing);
+      expect(find.text('Front of your ID'), findsOneWidget);
+      await photograph(tester);
+      expect(find.text('Back of your ID'), findsOneWidget);
+      expect(find.text('Now the back. Fill the outline, hold still, and avoid glare.'), findsOneWidget);
+      await photograph(tester);
+      await advance(tester, const Duration(seconds: 15));
+
+      expect(find.text('Verification complete'), findsOneWidget);
+      expect(h.server.posts.first.$2, ['front', 'back']);
+    });
+
+    testWidgets('Retake: a photo the person does not like is taken again before anything is sent', (tester) async {
+      final h = Harness(server: documentServer(checks: const ['document'])..documentStatus = 'verification_passed');
+      await open(tester, h.view(options: const FaceVerificationOptions(documentKinds: {FaceDocumentKind.passport})));
+      await advance(tester, const Duration(milliseconds: 300));
+
+      await tap(tester, 'Take photo');
+      await tap(tester, 'Retake');
+      expect(find.text('Photo page of your passport'), findsOneWidget);
+      expect(find.text('Take photo'), findsOneWidget);
+      expect(h.server.posts, isEmpty);
+      await photograph(tester);
+      await advance(tester, const Duration(seconds: 1));
+
+      expect(h.server.posts.single.$2, ['front']);
+    });
+
+    testWidgets('a photo the server cannot use: retaken with its reason, reported, then accepted', (tester) async {
+      final h = Harness(server: documentServer()..documentErrors.add('glare'));
+      await open(tester, h.view(options: const FaceVerificationOptions(documentKinds: {FaceDocumentKind.passport})));
+      await advance(tester, const Duration(milliseconds: 300));
+
+      await photograph(tester);
+      await advance(tester, const Duration(milliseconds: 500));
+      expect(find.text('There was glare on the document. Tilt it away from the light.'), findsOneWidget);
+      expect(find.text('Take photo'), findsOneWidget);
+      expect(h.errors, isEmpty); // not an error: the person retakes it
+
+      await photograph(tester);
+      await advance(tester, const Duration(seconds: 15));
+      expect(find.text('Verification complete'), findsOneWidget);
+      expect(h.server.posts.map((p) => p.$2.first), ['front', 'front', 'frames']);
+      expect(h.server.labels, [
+        {'code': 'document_retake', 'phase': 'submitting', 'cause': 'glare', 'client': clientLabel()},
+      ]);
+    });
+
+    testWidgets('a refused document ends the session: said plainly, no face capture', (tester) async {
+      final h = Harness(
+        server: documentServer()
+          ..documentStatus = 'verification_failed'
+          ..documentFailure = 'document_rejected',
+      );
+      await open(tester, h.view(options: const FaceVerificationOptions(documentKinds: {FaceDocumentKind.passport})));
+      await advance(tester, const Duration(milliseconds: 300));
+      await photograph(tester);
+      await advance(tester, const Duration(seconds: 1));
+
+      expect(find.text("We couldn't accept this document. It may be expired or unreadable."), findsOneWidget);
+      expect(h.results.single.failureCode, FaceFailureCode.documentRejected);
+      expect(h.server.posts.single.$2, ['front']);
+      expect(h.cameras.every((c) => c.closed), isTrue);
+    });
+
+    testWidgets('document-only session: done after the document', (tester) async {
+      final h = Harness(server: documentServer(checks: const ['document'])..documentStatus = 'verification_passed');
+      await open(tester, h.view(options: const FaceVerificationOptions(documentKinds: {FaceDocumentKind.passport})));
+      await advance(tester, const Duration(milliseconds: 300));
+      await photograph(tester);
+      await advance(tester, const Duration(seconds: 1));
+
+      expect(find.text('Verification complete'), findsOneWidget);
+      expect(h.server.posts.single.$2, ['front']);
+    });
+
+    testWidgets('backgrounded at the document camera: released, then the same side again', (tester) async {
+      final h = Harness(server: documentServer());
+      await open(tester, h.view(options: const FaceVerificationOptions(documentKinds: {FaceDocumentKind.idCard})));
+      await advance(tester, const Duration(milliseconds: 300));
+      await photograph(tester); // the front
+      expect(find.text('Back of your ID'), findsOneWidget);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive); // frames still drawn
+      await advance(tester, const Duration(milliseconds: 300));
+      expect(find.text('Paused. Return to the app to continue.'), findsOneWidget);
+      expect(h.cameras.every((c) => c.closed), isTrue);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await advance(tester, const Duration(milliseconds: 300));
+      expect(find.text('Which document will you use?'), findsNothing); // the choice is kept
+      expect(find.text('Front of your ID'), findsOneWidget); // both sides again: one upload holds both
+      await photograph(tester);
+      await photograph(tester);
+      await advance(tester, const Duration(seconds: 15));
+      expect(find.text('Verification complete'), findsOneWidget);
+      expect(h.server.posts.first.$2, ['front', 'back']);
+    });
+
+    testWidgets('retry after a lost answer: a document already read is not asked again', (tester) async {
+      final h = Harness(server: documentServer()..documentReady = true);
+      await open(tester, h.view());
+      await advance(tester, const Duration(seconds: 15));
+
+      expect(find.text('Which document will you use?'), findsNothing);
+      expect(find.text('Verification complete'), findsOneWidget);
+      expect(h.server.posts.single.$2, ['frames', 'frames', 'frames']);
+    });
+
+    testWidgets('Spanish document screens', (tester) async {
+      final h = Harness(server: documentServer());
+      await open(tester, h.view(options: const FaceVerificationOptions(language: 'es')));
+      await advance(tester, const Duration(milliseconds: 300));
+      expect(find.text('¿Qué documento usarás?'), findsOneWidget);
+      await tap(tester, 'Documento de identidad o licencia de conducir');
+      expect(find.text('Frente de tu documento'), findsOneWidget);
+      await unmount(tester);
+    });
+  });
+
   testWidgets('success: guides through each step, submits the photos in order, cleans up', (tester) async {
     final h = Harness();
     await open(tester, h.view());
@@ -306,7 +487,7 @@ void main() {
     await open(tester, h.view());
     await advance(tester, const Duration(seconds: 15));
 
-    expect(h.server.reportedClient, startsWith('flutter/0.4.4'));
+    expect(h.server.reportedClient, startsWith('flutter/$sdkVersion'));
   });
 
   testWidgets('one probe photo for sessions without a liveness challenge', (tester) async {

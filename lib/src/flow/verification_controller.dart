@@ -23,7 +23,13 @@ const _guidanceSettle = Duration(milliseconds: 250); // a new hint must persist 
 const _detectInterval = Duration(milliseconds: 60);
 const _countdownSeconds = 3; // per step, when on-device detection is unavailable
 
-enum FlowPhase { intro, starting, capturing, paused, submitting, result, error, closed }
+enum FlowPhase { intro, starting, documentChoice, documentCapture, documentReview, capturing, paused, submitting, result, error, closed }
+
+/// Which side of the ID document is being photographed.
+enum DocumentSide { front, back }
+
+/// The camera for ID documents: the back camera, at the highest preset (small print).
+const documentCamera = FaceCameraOptions(lens: FaceCameraLens.back, resolution: FaceCameraResolution.veryHigh);
 
 /// Which side of the screen the turn arrow points to.
 enum ArrowSide { left, right }
@@ -82,6 +88,42 @@ class VerificationController extends ChangeNotifier {
   /// The countdown in the last 2 minutes (timeLimit option), else null.
   String? timeLeftText;
 
+  // --- ID document (sessions that check document) -----------------------------------------------
+
+  /// The document chosen, once chosen.
+  FaceDocumentKind? documentKind;
+
+  /// The side being photographed.
+  DocumentSide documentSide = DocumentSide.front;
+
+  /// Why the last photo must be retaken (the server's reason), shown under the camera.
+  String? documentProblem;
+
+  /// The photo just taken, to confirm or retake.
+  Uint8List? documentPhoto;
+
+  /// What a quick look at [documentPhoto] found (blurry, glare), as a hint; null if nothing.
+  String? documentPhotoHint;
+
+  /// True while the ID document is being photographed (the paused screen shows its camera).
+  bool get inDocumentStage => _inDocument || (phase == FlowPhase.paused && _pausedInDocument);
+  bool _inDocument = false;
+  bool _pausedInDocument = false;
+
+  /// The title of the photo being taken.
+  String get documentTitle => documentKind == FaceDocumentKind.passport
+      ? messages.documentPassportTitle
+      : documentSide == DocumentSide.front
+      ? messages.documentFrontTitle
+      : messages.documentBackTitle;
+
+  /// Width / height of the document outline (ID-1 card, or a passport's photo page).
+  double get documentAspect => documentKind == FaceDocumentKind.passport ? 1.42 : 1.586;
+
+  Completer<FaceDocumentKind>? _kindChoice;
+  Completer<void>? _takeRequest;
+  Completer<bool>? _useChoice;
+
   /// The camera, while it is open (for the preview).
   FrameSource? get frameSource => _source;
 
@@ -127,6 +169,42 @@ class VerificationController extends ChangeNotifier {
     unawaited(_attempt());
   }
 
+  /// The document chooser: the person picked [kind].
+  void chooseDocument(FaceDocumentKind kind) {
+    final waiting = _kindChoice;
+    if (phase != FlowPhase.documentChoice || waiting == null || waiting.isCompleted) return;
+    waiting.complete(kind);
+  }
+
+  /// The document camera's shutter button.
+  void takeDocumentPhoto() {
+    final waiting = _takeRequest;
+    if (phase != FlowPhase.documentCapture || waiting == null || waiting.isCompleted) return;
+    waiting.complete();
+  }
+
+  /// Use the document photo just taken.
+  void useDocumentPhoto() => _answerReview(true);
+
+  /// Take the document photo again.
+  void retakeDocumentPhoto() => _answerReview(false);
+
+  void _answerReview(bool use) {
+    final waiting = _useChoice;
+    if (phase != FlowPhase.documentReview || waiting == null || waiting.isCompleted) return;
+    waiting.complete(use);
+  }
+
+  /// Ends whatever the flow is waiting for from the person (pause, close, a new attempt).
+  void _releaseWaits() {
+    for (final waiting in <Completer<Object?>?>[_kindChoice, _takeRequest, _useChoice]) {
+      if (waiting != null && !waiting.isCompleted) waiting.completeError(const _Cancelled());
+    }
+    _kindChoice = null;
+    _takeRequest = null;
+    _useChoice = null;
+  }
+
   bool get canRetry {
     final e = error;
     final canRefresh = _tokenProvider != null;
@@ -143,10 +221,12 @@ class VerificationController extends ChangeNotifier {
   /// prompt causes: while the camera is being opened that is expected, so it's ignored
   /// (pausing would cancel the request and prompt the user again).
   void pause({bool backgrounded = true}) {
-    if (phase != FlowPhase.capturing && phase != FlowPhase.starting) return;
+    if (phase != FlowPhase.capturing && phase != FlowPhase.starting && phase != FlowPhase.documentCapture) return;
     if (!backgrounded && phase == FlowPhase.starting) return;
+    _pausedInDocument = phase == FlowPhase.documentCapture;
     _run?.cancel();
     _run = null;
+    _releaseWaits();
     unawaited(_speaker.stop());
     unawaited(_closeCamera());
     phase = FlowPhase.paused;
@@ -166,6 +246,7 @@ class VerificationController extends ChangeNotifier {
     _stopCountdown();
     _run?.cancel();
     _run = null;
+    _releaseWaits();
     unawaited(_speaker.stop());
     unawaited(_closeCamera());
     closedResult = result;
@@ -189,6 +270,7 @@ class VerificationController extends ChangeNotifier {
 
   Future<void> _attempt({bool resume = false}) async {
     _run?.cancel();
+    _releaseWaits();
     final run = _run = _Run();
     _detectorFuture ??= _loadDetector();
     error = null;
@@ -198,6 +280,8 @@ class VerificationController extends ChangeNotifier {
       _photoInfo.clear();
       completedSteps.clear();
       step = 0;
+      documentKind = null;
+      documentProblem = null;
     }
     _snapshot = null;
     _setBusy(FlowPhase.starting, messages.starting);
@@ -205,10 +289,16 @@ class VerificationController extends ChangeNotifier {
       if (!resume || _session == null) {
         await _prepareSession(run);
         if (phase == FlowPhase.result) return; // the session had already finished
-      } else {
-        await _openCamera();
-        run.check();
       }
+      // The ID document first: its photo is the reference the face is matched against.
+      final session = _session!;
+      if (session.checksDocument && !session.documentReady) {
+        await _captureDocument(run);
+        if (phase == FlowPhase.result) return; // a document-only session, or a refused document
+        _setBusy(FlowPhase.starting, messages.starting);
+      }
+      await _openCamera();
+      run.check();
       // For review only (projects that keep media); never affects the result.
       final wantsClip = _session!.checksLiveness && _session!.recordVideo;
       final recording = wantsClip && (await _source?.startClip() ?? false);
@@ -291,6 +381,9 @@ class VerificationController extends ChangeNotifier {
     }
     _startCountdown(session);
     if (cameraError != null) throw cameraError;
+    if (session.checksDocument && options.documentKinds.isEmpty) {
+      throw const FaceVerificationException(FaceVerificationErrorCode.configurationError, 'documentKinds must not be empty');
+    }
     final missing = (options.checks ?? const <FaceCheck>{}).difference(session.checks);
     if (missing.isNotEmpty) {
       throw FaceVerificationException(
@@ -298,7 +391,8 @@ class VerificationController extends ChangeNotifier {
         "The session doesn't check ${missing.map((c) => c.wireName).join(' or ')}; create it with these checks",
       );
     }
-    if (session.checksFaceMatch && !session.referenceReady) {
+    // With a document check, the document's photo becomes the reference.
+    if (session.checksFaceMatch && !session.checksDocument && !session.referenceReady) {
       throw const FaceVerificationException(FaceVerificationErrorCode.referenceMissing, 'The session has no reference photo yet');
     }
     // ignore: deprecated_member_use_from_same_package
@@ -358,6 +452,102 @@ class VerificationController extends ChangeNotifier {
       _notify();
       await Future.wait([_speaker.say(messages.captured, instruction: true), Future<void>.delayed(_confirmTime)]);
       run.check();
+    }
+  }
+
+  // --- ID document ------------------------------------------------------------------------------
+
+  /// Photograph the ID (one side for a passport, front and back for a card), upload it, and
+  /// retake a side the server can't use, with its reason. Ends with [_session] updated, or a
+  /// result shown when the session is finished (a document-only session, or a refused document).
+  Future<void> _captureDocument(_Run run) async {
+    await _closeCamera(); // the face camera, opened while the session loaded
+    _inDocument = true;
+    try {
+      final kinds = options.documentKinds;
+      var kind = documentKind;
+      if (kind == null) {
+        if (kinds.length == 1) {
+          kind = kinds.single;
+        } else {
+          phase = FlowPhase.documentChoice;
+          _notify();
+          kind = await (_kindChoice = Completer<FaceDocumentKind>()).future;
+          run.check();
+        }
+        documentKind = kind;
+      }
+      final sides = kind == FaceDocumentKind.passport ? const [DocumentSide.front] : DocumentSide.values;
+      while (true) {
+        final photos = <Uint8List>[];
+        for (final side in sides) {
+          photos.add(await _captureDocumentSide(run, side));
+          documentProblem = null;
+        }
+        _setBusy(FlowPhase.submitting, messages.documentChecking);
+        try {
+          final session = await _api!.uploadDocument(photos.first, back: photos.length > 1 ? photos[1] : null);
+          run.check();
+          _session = session;
+          if (session.status.isFinal) _showResult(session.toResult());
+          return;
+        } on FaceVerificationException catch (e) {
+          final code = documentProblemCode(e);
+          if (code == null) rethrow;
+          run.check();
+          // Not an error for the person: they retake it. Tells veraPass why.
+          _api?.reportEvent('document_retake', phase: 'submitting', cause: code);
+          documentProblem = messages.documentProblems[code] ?? messages.documentProblems['unreadable'];
+        }
+      }
+    } finally {
+      _inDocument = false;
+
+      documentPhoto = null;
+      documentPhotoHint = null;
+    }
+  }
+
+  /// One side: the back camera with the outline, the shutter, then confirm or retake.
+  Future<Uint8List> _captureDocumentSide(_Run run, DocumentSide side) async {
+    documentSide = side;
+    while (true) {
+      documentPhoto = null;
+      documentPhotoHint = null;
+      _setBusy(FlowPhase.starting, messages.starting);
+      await _openDocumentCamera();
+      run.check();
+      phase = FlowPhase.documentCapture;
+      _notify();
+      await (_takeRequest = Completer<void>()).future;
+      run.check();
+      while (_latestFrame == null) {
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        run.check();
+      }
+      final frame = _latestFrame!;
+      final photo = await dependencies.encodeJpeg(frame);
+      run.check();
+      final problem = documentPhotoProblem(frame);
+      await _closeCamera();
+      documentPhoto = photo;
+      documentPhotoHint = problem == null ? null : messages.documentProblems[problem.name];
+      phase = FlowPhase.documentReview;
+      _notify();
+      final use = await (_useChoice = Completer<bool>()).future;
+      run.check();
+      if (use) return photo;
+      documentProblem = null;
+    }
+  }
+
+  /// The back camera; on a device without one (some tablets), the app's camera instead.
+  Future<void> _openDocumentCamera() async {
+    try {
+      await _openCamera(documentCamera);
+    } on FaceVerificationException catch (e) {
+      if (e.code != FaceVerificationErrorCode.cameraNotFound || options.camera.lens == FaceCameraLens.back) rethrow;
+      await _openCamera(FaceCameraOptions(lens: options.camera.lens, resolution: FaceCameraResolution.veryHigh));
     }
   }
 
@@ -502,7 +692,6 @@ class VerificationController extends ChangeNotifier {
     _api?.reportEvent('debug_snapshot', phase: 'submitting', debug: {'snapshot': snapshot});
   }
 
-
   // --- Time limit ------------------------------------------------------------------------------
 
   /// On the intro: "You have N minutes to finish", or straight to "expired".
@@ -566,9 +755,9 @@ class VerificationController extends ChangeNotifier {
 
   // --- Resources -------------------------------------------------------------------------------
 
-  Future<void> _openCamera() async {
+  Future<void> _openCamera([FaceCameraOptions? camera]) async {
     if (_source != null) return;
-    final source = _source = dependencies.frameSource(options.camera);
+    final source = _source = dependencies.frameSource(camera ?? options.camera);
     try {
       await source.open();
     } catch (e) {
